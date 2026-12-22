@@ -1,7 +1,7 @@
 extends Node2D
-## Spud Arena 2.0 — Главный контроллер для Landscape Mobile (Godot 4.3).
-## Включает: меню, выбор персонажа/опасности/оружия, 20 волн + бесконечный режим, деревья, турели,
-## элитных врагов, боссов, ящики с переработкой, магазин со слиянием и синергиями, настройки, рекорды и достижения.
+## Spud Arena 3.0 — Главный контроллер Landscape Mobile (Godot 4.3).
+## Бесконечный мир с биомами, 34 оружия (24 базовых + 10 гибридных скрещиваний),
+## тактильный UI с PNG-иконками, миникарта, 36 многослойных WAV-звуков и полная адаптация под телефон.
 
 enum Screen {
 	MAIN_MENU,
@@ -11,6 +11,8 @@ enum Screen {
 	LEVEL_UP,
 	CRATE_OPEN,
 	SHOP,
+	FUSE_MODAL,
+	CODEX,
 	PAUSED,
 	SETTINGS,
 	RECORDS,
@@ -19,12 +21,9 @@ enum Screen {
 	GAME_OVER,
 }
 
-const ARENA_RECT: Rect2 = Rect2(-680.0, -440.0, 1360.0, 880.0)
-
 var screen: Screen = Screen.MAIN_MENU
 var _prev_screen: Screen = Screen.MAIN_MENU
 
-# Параметры текущего забега
 var selected_char_id: String = "well_rounded"
 var selected_danger: int = 0
 var selected_weapon_id: String = "pistol"
@@ -32,13 +31,14 @@ var wave: int = 1
 var endless_mode: bool = false
 var wave_timer: float = 20.0
 var _spawn_timer: float = 0.0
-var _elite_spawned_count: int = 0
 var _elite_target_wave: int = -1
 var _elite_target_wave_2: int = -1
 var _kills: int = 0
 var _run_mats_collected: int = 0
+var _run_fusions: int = 0
+var _max_dist_m: int = 0
 var _shake: float = 0.0
-var _pending_crates: Array[bool] = [] # true = legendary, false = normal
+var _pending_crates: Array[bool] = []
 var _current_crate_item: Dictionary = {}
 var _current_crate_leg: bool = false
 var _reroll_cost: int = 2
@@ -46,16 +46,16 @@ var _lvl_reroll_cost: int = 4
 var _shop_offers: Array[Dictionary] = []
 var _shop_tab: String = "primary"
 var _inspect_slot: int = -1
-var _toast_text: String = ""
 var _toast_timer: float = 0.0
 var _confirm_exit: bool = false
 var _confirm_reset: bool = false
 var _last_unlocks: Array[String] = []
 var _hud_tick_accum: float = 0.0
+var _menu_angle: float = 0.0
 
 # Слои мира
-var arena_floor: ArenaFloor
-var trees_layer: Node2D
+var infinite_world: InfiniteWorld
+var props_layer: Node2D
 var turrets_layer: Node2D
 var pickups_layer: Node2D
 var enemies_layer: Node2D
@@ -64,8 +64,9 @@ var fx_layer: Node2D
 var player: Player
 var camera: Camera2D
 
-# UI узлы
+# UI
 var ui_layer: CanvasLayer
+var vignette_rect: TextureRect
 var controls: DualControls
 var hud_margin: MarginContainer
 var hp_bar: ProgressBar
@@ -74,8 +75,10 @@ var xp_bar: ProgressBar
 var lv_label: Label
 var mat_label: Label
 var crate_label: Label
+var biome_label: Label
 var wave_label: Label
 var timer_label: Label
+var minimap: Minimap
 var boss_bar_wrap: VBoxContainer
 var boss_bar: ProgressBar
 var boss_name_label: Label
@@ -85,6 +88,7 @@ var pause_btn: Button
 var modal_backdrop: ColorRect
 var modal_safe: MarginContainer
 var modal_root: VBoxContainer
+var toast_panel: PanelContainer
 var toast_label: Label
 
 func _ready() -> void:
@@ -121,21 +125,17 @@ func _handle_back_button() -> void:
 		_render_shop()
 		return
 	match screen:
-		Screen.PLAYING:
-			_open_pause()
-		Screen.PAUSED:
-			_resume_playing()
-		Screen.CHAR_SELECT:
-			_show_main_menu()
-		Screen.WEAPON_SELECT:
-			_show_char_select()
+		Screen.PLAYING: _open_pause()
+		Screen.PAUSED: _resume_playing()
+		Screen.FUSE_MODAL: _render_shop()
+		Screen.CHAR_SELECT: _show_main_menu()
+		Screen.WEAPON_SELECT: _show_char_select()
 		Screen.SETTINGS:
 			if _prev_screen == Screen.PAUSED:
 				_open_pause()
 			else:
 				_show_main_menu()
-		Screen.RECORDS, Screen.ACHIEVEMENTS:
-			_show_main_menu()
+		Screen.RECORDS, Screen.ACHIEVEMENTS, Screen.CODEX: _show_main_menu()
 		Screen.MAIN_MENU:
 			_confirm_exit = true
 			_show_main_menu()
@@ -146,6 +146,8 @@ func _on_language_changed(_new_lang: String) -> void:
 		Screen.CHAR_SELECT: _show_char_select()
 		Screen.WEAPON_SELECT: _show_weapon_select()
 		Screen.SHOP: _render_shop()
+		Screen.FUSE_MODAL: _show_fuse_modal()
+		Screen.CODEX: _show_codex()
 		Screen.LEVEL_UP: _show_level_up()
 		Screen.CRATE_OPEN: _render_crate_modal()
 		Screen.PAUSED: _open_pause()
@@ -158,13 +160,12 @@ func _on_language_changed(_new_lang: String) -> void:
 
 # ===== ПОСТРОЕНИЕ МИРА И UI =====
 func _build_world() -> void:
-	arena_floor = ArenaFloor.new()
-	arena_floor.arena_rect = ARENA_RECT
-	arena_floor.generate_decor()
-	add_child(arena_floor)
+	infinite_world = InfiniteWorld.new()
+	add_child(infinite_world)
 
-	trees_layer = Node2D.new()
-	add_child(trees_layer)
+	props_layer = Node2D.new()
+	add_child(props_layer)
+	infinite_world.props_parent = props_layer
 
 	turrets_layer = Node2D.new()
 	add_child(turrets_layer)
@@ -192,16 +193,29 @@ func _build_world() -> void:
 	player.add_child(camera)
 	camera.make_current()
 
+	infinite_world.reset_world(42)
+	infinite_world.update_around(Vector2.ZERO, 1)
+
 func _build_ui() -> void:
 	ui_layer = CanvasLayer.new()
 	add_child(ui_layer)
+
+	# Кинематографическая виньетка по краям экрана
+	vignette_rect = TextureRect.new()
+	vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vignette_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	vignette_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists("res://assets/textures/vignette.png"):
+		vignette_rect.texture = load("res://assets/textures/vignette.png")
+	ui_layer.add_child(vignette_rect)
 
 	controls = DualControls.new()
 	controls.set_anchors_preset(Control.PRESET_FULL_RECT)
 	controls.visible = false
 	ui_layer.add_child(controls)
 
-	# Игровой HUD (с safe-area отступами)
+	# Игровой HUD
 	hud_margin = MarginContainer.new()
 	hud_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hud_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -215,140 +229,190 @@ func _build_ui() -> void:
 
 	var top_bar := HBoxContainer.new()
 	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_bar.add_theme_constant_override("separation", 12)
+	top_bar.add_theme_constant_override("separation", 10)
 	hud_v.add_child(top_bar)
 
-	# Слева: HP, XP, материалы, ящики
+	# Левая пилюля: HP, XP, материалы, ящики
+	var left_pill := PanelContainer.new()
+	left_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_pill.add_theme_stylebox_override("panel", UITheme.make_pill(Color(0.07, 0.09, 0.14, 0.80), Color(1, 1, 1, 0.16), 12, 8))
+	top_bar.add_child(left_pill)
+
 	var left_box := VBoxContainer.new()
-	left_box.custom_minimum_size = Vector2(280, 0)
 	left_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left_box.add_theme_constant_override("separation", 4)
-	top_bar.add_child(left_box)
+	left_pill.add_child(left_box)
+
+	var hp_row := HBoxContainer.new()
+	hp_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_row.add_theme_constant_override("separation", 6)
+	left_box.add_child(hp_row)
+	hp_row.add_child(UITheme.make_icon_rect("heart", 22))
 
 	var hp_wrap := Control.new()
-	hp_wrap.custom_minimum_size = Vector2(270, 26)
+	hp_wrap.custom_minimum_size = Vector2(215, 22)
 	hp_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	left_box.add_child(hp_wrap)
+	hp_row.add_child(hp_wrap)
 
 	hp_bar = ProgressBar.new()
 	hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hp_bar.show_percentage = false
-	hp_bar.add_theme_stylebox_override("background", UITheme.make_box(Color("#1b202d"), Color("#334155"), 8, 0, 0))
-	hp_bar.add_theme_stylebox_override("fill", UITheme.make_box(Color("#ef4444"), Color.TRANSPARENT, 8, 0, 0))
+	hp_bar.add_theme_stylebox_override("background", UITheme.make_box(Color("#151a26"), Color("#334155"), 8, 0, 0))
+	hp_bar.add_theme_stylebox_override("fill", UITheme.make_box(Color("#ef4444"), Color("#fca5a5"), 8, 0, 0))
 	hp_wrap.add_child(hp_bar)
 
 	hp_label = Label.new()
 	hp_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hp_label.add_theme_font_size_override("font_size", 15)
+	hp_label.add_theme_font_size_override("font_size", 14)
 	hp_wrap.add_child(hp_label)
 
 	var xp_row := HBoxContainer.new()
 	xp_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	xp_row.add_theme_constant_override("separation", 8)
+	xp_row.add_theme_constant_override("separation", 6)
 	left_box.add_child(xp_row)
+	xp_row.add_child(UITheme.make_icon_rect("xp", 18))
 
 	lv_label = Label.new()
-	lv_label.add_theme_font_size_override("font_size", 15)
+	lv_label.add_theme_font_size_override("font_size", 14)
 	lv_label.add_theme_color_override("font_color", Color("#38bdf8"))
 	xp_row.add_child(lv_label)
 
 	xp_bar = ProgressBar.new()
-	xp_bar.custom_minimum_size = Vector2(130, 12)
+	xp_bar.custom_minimum_size = Vector2(150, 11)
 	xp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	xp_bar.show_percentage = false
-	xp_bar.add_theme_stylebox_override("background", UITheme.make_box(Color("#1b202d"), Color("#334155"), 6, 0, 0))
+	xp_bar.add_theme_stylebox_override("background", UITheme.make_box(Color("#151a26"), Color("#334155"), 6, 0, 0))
 	xp_bar.add_theme_stylebox_override("fill", UITheme.make_box(Color("#38bdf8"), Color.TRANSPARENT, 6, 0, 0))
 	xp_row.add_child(xp_bar)
 
 	var res_row := HBoxContainer.new()
 	res_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	res_row.add_theme_constant_override("separation", 14)
+	res_row.add_theme_constant_override("separation", 12)
 	left_box.add_child(res_row)
 
+	var gem_hb := HBoxContainer.new()
+	gem_hb.add_theme_constant_override("separation", 4)
+	gem_hb.add_child(UITheme.make_icon_rect("gem", 20))
 	mat_label = Label.new()
-	mat_label.add_theme_font_size_override("font_size", 19)
+	mat_label.add_theme_font_size_override("font_size", 17)
 	mat_label.add_theme_color_override("font_color", Color("#4ade80"))
-	res_row.add_child(mat_label)
+	gem_hb.add_child(mat_label)
+	res_row.add_child(gem_hb)
 
+	var cr_hb := HBoxContainer.new()
+	cr_hb.add_theme_constant_override("separation", 4)
+	cr_hb.add_child(UITheme.make_icon_rect("crate", 18))
 	crate_label = Label.new()
-	crate_label.add_theme_font_size_override("font_size", 17)
+	crate_label.add_theme_font_size_override("font_size", 16)
 	crate_label.add_theme_color_override("font_color", Color("#fbbf24"))
-	res_row.add_child(crate_label)
+	cr_hb.add_child(crate_label)
+	res_row.add_child(cr_hb)
 
-	# Центр: Волна и Таймер
+	# Центр: Пилюля Волны, Таймера и Биома
+	var center_wrap := CenterContainer.new()
+	center_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center_wrap.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	center_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_bar.add_child(center_wrap)
+
+	var wave_pill := PanelContainer.new()
+	wave_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wave_pill.add_theme_stylebox_override("panel", UITheme.make_pill(Color(0.07, 0.09, 0.14, 0.80), Color("#d97706"), 20, 6))
+	center_wrap.add_child(wave_pill)
+
 	var center_box := VBoxContainer.new()
-	center_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_bar.add_child(center_box)
+	center_box.add_theme_constant_override("separation", 0)
+	wave_pill.add_child(center_box)
 
 	wave_label = Label.new()
 	wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	wave_label.add_theme_font_size_override("font_size", 18)
+	wave_label.add_theme_font_size_override("font_size", 15)
+	wave_label.add_theme_color_override("font_color", Color("#cbd5e1"))
 	center_box.add_child(wave_label)
 
 	timer_label = Label.new()
 	timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	timer_label.add_theme_font_size_override("font_size", 32)
+	timer_label.add_theme_font_size_override("font_size", 30)
 	timer_label.add_theme_color_override("font_color", Color("#fde047"))
 	center_box.add_child(timer_label)
 
-	# Справа: Звук и Пауза
+	biome_label = Label.new()
+	biome_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	biome_label.add_theme_font_size_override("font_size", 12)
+	biome_label.add_theme_color_override("font_color", Color("#86efac"))
+	center_box.add_child(biome_label)
+
+	# Справа: Кнопки + Миникарта радар
+	var right_col := VBoxContainer.new()
+	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_col.add_theme_constant_override("separation", 6)
+	right_col.alignment = BoxContainer.ALIGNMENT_BEGIN
+	top_bar.add_child(right_col)
+
 	var right_box := HBoxContainer.new()
 	right_box.add_theme_constant_override("separation", 8)
-	right_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	top_bar.add_child(right_box)
+	right_box.alignment = BoxContainer.ALIGNMENT_END
+	right_col.add_child(right_box)
 
 	mute_btn = Button.new()
-	mute_btn.custom_minimum_size = Vector2(54, 48)
+	mute_btn.custom_minimum_size = Vector2(50, 46)
 	mute_btn.pressed.connect(_quick_toggle_mute)
 	right_box.add_child(mute_btn)
 
 	pause_btn = Button.new()
-	pause_btn.text = "II"
-	pause_btn.custom_minimum_size = Vector2(58, 48)
-	UITheme.style_btn(pause_btn, Color("#1e293b"), Color("#475569"), 20)
+	pause_btn.custom_minimum_size = Vector2(50, 46)
+	UITheme.style_btn(pause_btn, Color("#1e293b"), Color("#475569"), 16, 12, "pause")
 	pause_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_open_pause()
 	)
 	right_box.add_child(pause_btn)
 
-	# Полоска HP босса / элиты (по центру снизу)
+	minimap = Minimap.new()
+	minimap.main_ref = self
+	minimap.size_flags_horizontal = Control.SIZE_SHRINK_END
+	right_col.add_child(minimap)
+
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_v.add_child(spacer)
 
+	# Полоса HP босса / элиты
 	boss_bar_wrap = VBoxContainer.new()
 	boss_bar_wrap.visible = false
 	boss_bar_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_bar_wrap.add_theme_constant_override("separation", 2)
 	hud_v.add_child(boss_bar_wrap)
 
+	var bhb := HBoxContainer.new()
+	bhb.alignment = BoxContainer.ALIGNMENT_CENTER
+	bhb.add_theme_constant_override("separation", 6)
+	boss_bar_wrap.add_child(bhb)
+	bhb.add_child(UITheme.make_icon_rect("skull", 20))
 	boss_name_label = Label.new()
-	boss_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	boss_name_label.add_theme_font_size_override("font_size", 15)
+	boss_name_label.add_theme_font_size_override("font_size", 16)
 	boss_name_label.add_theme_color_override("font_color", Color("#fca5a5"))
-	boss_bar_wrap.add_child(boss_name_label)
+	bhb.add_child(boss_name_label)
 
 	var boss_center := CenterContainer.new()
 	boss_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_bar_wrap.add_child(boss_center)
-
 	boss_bar = ProgressBar.new()
-	boss_bar.custom_minimum_size = Vector2(420, 18)
+	boss_bar.custom_minimum_size = Vector2(460, 20)
 	boss_bar.show_percentage = false
-	boss_bar.add_theme_stylebox_override("background", UITheme.make_box(Color("#1b202d"), Color("#7f1d1d"), 8, 0, 0))
-	boss_bar.add_theme_stylebox_override("fill", UITheme.make_box(Color("#ef4444"), Color.TRANSPARENT, 8, 0, 0))
+	boss_bar.add_theme_stylebox_override("background", UITheme.make_box(Color("#1b202d"), Color("#991b1b"), 10, 0, 0))
+	boss_bar.add_theme_stylebox_override("fill", UITheme.make_box(Color("#ef4444"), Color("#fca5a5"), 10, 0, 0))
 	boss_center.add_child(boss_bar)
 
-	# Полноэкранный контейнер меню и модальных окон
+	# Полноэкранный контейнер меню (в главном меню полупрозрачный — видно живой мир!)
 	modal_backdrop = ColorRect.new()
 	modal_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	modal_backdrop.color = Color(0.05, 0.06, 0.10, 0.94)
+	modal_backdrop.color = Color(0.05, 0.06, 0.10, 0.65)
 	ui_layer.add_child(modal_backdrop)
 
 	modal_safe = MarginContainer.new()
@@ -361,15 +425,20 @@ func _build_ui() -> void:
 	modal_root.add_theme_constant_override("separation", 10)
 	modal_safe.add_child(modal_root)
 
-	# Всплывающее уведомление (достижение / открытие персонажа)
+	# Всплывающее уведомление (достижение / скрещивание)
+	toast_panel = PanelContainer.new()
+	toast_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	toast_panel.offset_top = 18
+	toast_panel.offset_left = 260
+	toast_panel.offset_right = -260
+	toast_panel.add_theme_stylebox_override("panel", UITheme.make_pill(Color(0.12, 0.08, 0.22, 0.94), Color("#fde047"), 18, 8))
+	toast_panel.visible = false
+	ui_layer.add_child(toast_panel)
 	toast_label = Label.new()
-	toast_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	toast_label.offset_top = 18
 	toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast_label.add_theme_font_size_override("font_size", 18)
 	toast_label.add_theme_color_override("font_color", Color("#fde047"))
-	toast_label.visible = false
-	ui_layer.add_child(toast_label)
+	toast_panel.add_child(toast_label)
 
 func _refresh_safe_areas() -> void:
 	if hud_margin:
@@ -383,10 +452,11 @@ func _clear_modal() -> void:
 	for c in modal_root.get_children():
 		c.queue_free()
 
-func _show_modal_mode() -> void:
+func _show_modal_mode(translucent: bool = false) -> void:
 	controls.reset_all()
 	controls.visible = false
 	hud_margin.visible = false
+	modal_backdrop.color = Color(0.04, 0.05, 0.09, 0.56 if translucent else 0.92)
 	modal_backdrop.visible = true
 	DisplayServer.screen_set_keep_on(false)
 
@@ -395,31 +465,30 @@ func _show_playing_mode() -> void:
 	hud_margin.visible = true
 	controls.visible = true
 	controls.reset_all()
+	minimap.visible = bool(SaveManager.get_setting("minimap", true))
 	DisplayServer.screen_set_keep_on(true)
 	_update_mute_btn()
 	_update_hud()
 
 func _update_mute_btn() -> void:
-	var muted: bool = float(SaveManager.get_setting("sfx_volume", 0.75)) <= 0.01 and float(SaveManager.get_setting("music_volume", 0.35)) <= 0.01
-	mute_btn.text = "✕♪" if muted else "♪"
-	UITheme.style_btn(mute_btn, Color("#1e293b") if not muted else Color("#7f1d1d"), Color("#475569"), 20)
+	var muted: bool = float(SaveManager.get_setting("sfx_volume", 0.78)) <= 0.01 and float(SaveManager.get_setting("music_volume", 0.36)) <= 0.01
+	UITheme.style_btn(mute_btn, Color("#7f1d1d") if muted else Color("#1e293b"), Color("#475569"), 16, 12, "sound_off" if muted else "sound_on")
 
 func _quick_toggle_mute() -> void:
-	var muted: bool = float(SaveManager.get_setting("sfx_volume", 0.75)) <= 0.01
-	SaveManager.set_setting("sfx_volume", 0.75 if muted else 0.0)
-	SaveManager.set_setting("music_volume", 0.35 if muted else 0.0)
+	var muted: bool = float(SaveManager.get_setting("sfx_volume", 0.78)) <= 0.01
+	SaveManager.set_setting("sfx_volume", 0.78 if muted else 0.0)
+	SaveManager.set_setting("music_volume", 0.36 if muted else 0.0)
 	AudioManager.update_volumes()
 	_update_mute_btn()
 
 func _show_toast(msg: String) -> void:
-	_toast_text = msg
 	_toast_timer = 3.2
 	toast_label.text = msg
-	toast_label.visible = true
+	toast_panel.visible = true
 
-# ===== ЗАПУСК И ИГРОВОЙ ЦИКЛ =====
+# ===== ИГРОВОЙ ЦИКЛ =====
 func _clear_entities() -> void:
-	for layer in [trees_layer, turrets_layer, enemies_layer, projectiles_layer, pickups_layer, fx_layer]:
+	for layer in [turrets_layer, enemies_layer, projectiles_layer, pickups_layer, fx_layer]:
 		for c in layer.get_children():
 			c.queue_free()
 
@@ -430,10 +499,12 @@ func _start_new_run() -> void:
 	endless_mode = false
 	_kills = 0
 	_run_mats_collected = 0
+	_run_fusions = 0
+	_max_dist_m = 0
 	_pending_crates.clear()
 	_shop_offers.clear()
 	_last_unlocks.clear()
-	_elite_spawned_count = 0
+	infinite_world.reset_world(randi())
 
 	var dcfg: Dictionary = GameData.DANGER_LEVELS[clampi(selected_danger, 0, 5)]
 	var ec: int = int(dcfg.get("elites", 0))
@@ -441,6 +512,7 @@ func _start_new_run() -> void:
 	_elite_target_wave_2 = randi_range(15, 18) if ec >= 2 else -1
 
 	player.init_new_run(selected_char_id, selected_weapon_id)
+	player.global_position = Vector2.ZERO
 	_start_wave(1)
 
 func _continue_saved_run() -> void:
@@ -453,7 +525,7 @@ func _continue_saved_run() -> void:
 	endless_mode = bool(snap.get("endless_mode", false))
 	_kills = int(snap.get("kills", 0))
 	_run_mats_collected = int(snap.get("run_mats", 0))
-	_elite_spawned_count = int(snap.get("elite_spawned", 0))
+	_run_fusions = int(snap.get("run_fusions", 0))
 	_elite_target_wave = int(snap.get("elite_w1", -1))
 	_elite_target_wave_2 = int(snap.get("elite_w2", -1))
 	_shop_offers.clear()
@@ -462,6 +534,7 @@ func _continue_saved_run() -> void:
 	_reroll_cost = int(snap.get("reroll_cost", 2 + wave))
 	_pending_crates.clear()
 	player.from_dict(snap.get("player", {}))
+	infinite_world.reset_world(int(snap.get("world_seed", randi())))
 
 	if String(snap.get("resume_phase", "wave_start")) == "shop" and not _shop_offers.is_empty():
 		screen = Screen.SHOP
@@ -471,54 +544,41 @@ func _continue_saved_run() -> void:
 
 func _save_current_run(resume_phase: String) -> void:
 	SaveManager.save_run({
-		"char_id": selected_char_id,
-		"danger": selected_danger,
-		"wave": wave,
-		"endless_mode": endless_mode,
-		"kills": _kills,
-		"run_mats": _run_mats_collected,
-		"elite_spawned": _elite_spawned_count,
-		"elite_w1": _elite_target_wave,
-		"elite_w2": _elite_target_wave_2,
-		"shop_offers": _shop_offers,
-		"reroll_cost": _reroll_cost,
-		"resume_phase": resume_phase,
-		"player": player.to_dict(),
+		"char_id": selected_char_id, "danger": selected_danger,
+		"wave": wave, "endless_mode": endless_mode,
+		"kills": _kills, "run_mats": _run_mats_collected, "run_fusions": _run_fusions,
+		"elite_w1": _elite_target_wave, "elite_w2": _elite_target_wave_2,
+		"shop_offers": _shop_offers, "reroll_cost": _reroll_cost,
+		"world_seed": infinite_world.run_seed,
+		"resume_phase": resume_phase, "player": player.to_dict(),
 	})
 
 func _start_wave(wave_num: int) -> void:
 	_clear_entities()
 	wave = wave_num
 	wave_timer = GameData.get_wave_duration(wave)
-	_spawn_timer = 0.55
+	_spawn_timer = 0.50
 	_pending_crates.clear()
-	player.global_position = Vector2.ZERO
 	player.hp = player.max_hp
+	infinite_world.update_around(player.global_position, wave)
 
-	# Спавн разрушаемых деревьев (3–6 шт.)
-	var tree_cnt: int = randi_range(3, 5)
-	for _i in range(tree_cnt):
-		var tp := _random_arena_pos(165.0)
-		var tr := TreeProp.new()
-		trees_layer.add_child(tr)
-		tr.setup(tp, wave)
-
-	# Спавн турелей (персонаж Инженер + каждый Гаечный ключ)
+	# Спавн турелей (персонаж Инженер + Гаечный ключ / Ключ Меха)
 	var ccfg := GameData.get_character(player.char_id)
-	var turret_tiers: Array[int] = []
+	var turret_cfgs: Array[Dictionary] = []
 	for _ft in range(int(ccfg.get("free_turrets", 0))):
-		turret_tiers.append(1)
+		turret_cfgs.append({"tier": 1, "rocket": false})
 	for w in player.weapons_data:
-		if String(w["id"]) == "wrench":
-			turret_tiers.append(int(w["tier"]))
-	for ti in range(turret_tiers.size()):
-		var ang: float = TAU * float(ti) / maxf(1.0, float(turret_tiers.size()))
-		var pos := Vector2(cos(ang), sin(ang)) * 115.0
+		var wid: String = String(w["id"])
+		if wid == "wrench":
+			turret_cfgs.append({"tier": int(w["tier"]), "rocket": false})
+		elif wid == "mech_wrench":
+			turret_cfgs.append({"tier": 5, "rocket": true})
+	for ti in range(turret_cfgs.size()):
+		var ang: float = TAU * float(ti) / maxf(1.0, float(turret_cfgs.size()))
 		var tur := Turret.new()
 		turrets_layer.add_child(tur)
-		tur.setup(pos, turret_tiers[ti])
+		tur.setup(player.global_position + Vector2.from_angle(ang) * 120.0, int(turret_cfgs[ti]["tier"]), bool(turret_cfgs[ti]["rocket"]))
 
-	# Босс на 20-й волне (и двойной босс на Danger 5!)
 	var dcfg: Dictionary = GameData.DANGER_LEVELS[clampi(selected_danger, 0, 5)]
 	if wave == GameData.MAX_WAVES:
 		_spawn_enemy("boss")
@@ -528,7 +588,6 @@ func _start_wave(wave_num: int) -> void:
 		AudioManager.vibrate(90)
 	elif wave == _elite_target_wave or wave == _elite_target_wave_2:
 		_spawn_enemy("elite")
-		_elite_spawned_count += 1
 		AudioManager.play_sfx("boss_warn", 1.15)
 		AudioManager.vibrate(60)
 	elif endless_mode and wave % 5 == 0:
@@ -539,25 +598,21 @@ func _start_wave(wave_num: int) -> void:
 	_show_playing_mode()
 	_save_current_run("wave_start")
 
-func _random_arena_pos(min_dist_player: float = 190.0) -> Vector2:
-	var pos := Vector2.ZERO
-	for _t in range(14):
-		pos = Vector2(
-			randf_range(ARENA_RECT.position.x + 56.0, ARENA_RECT.end.x - 56.0),
-			randf_range(ARENA_RECT.position.y + 56.0, ARENA_RECT.end.y - 56.0)
-		)
-		if pos.distance_to(player.global_position) >= min_dist_player:
-			return pos
-	return pos
-
 func _physics_process(delta: float) -> void:
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0:
-			toast_label.visible = false
+			toast_panel.visible = false
+
+	# Живой анимированный фон в главном меню!
+	if screen == Screen.MAIN_MENU:
+		_menu_angle += delta * 0.25
+		player.global_position = Vector2(cos(_menu_angle), sin(_menu_angle)) * 120.0
+		infinite_world.update_around(player.global_position, 1)
+		return
 
 	if _shake > 0.0 and bool(SaveManager.get_setting("screen_shake", true)):
-		_shake = maxf(0.0, _shake - delta * 28.0)
+		_shake = maxf(0.0, _shake - delta * 30.0)
 		camera.offset = Vector2(randf_range(-_shake, _shake), randf_range(-_shake, _shake))
 	else:
 		camera.offset = Vector2.ZERO
@@ -567,12 +622,16 @@ func _physics_process(delta: float) -> void:
 
 	var move_vec: Vector2 = controls.get_move_vector()
 	var aim_vec: Vector2 = controls.get_aim_vector()
-	player.tick_player(delta, move_vec, aim_vec, ARENA_RECT, self)
+	player.tick_player(delta, move_vec, aim_vec, self)
+	_max_dist_m = maxi(_max_dist_m, int(player.global_position.length() / 10.0))
 
-	# Деревья и турели
-	for t in trees_layer.get_children():
-		if is_instance_valid(t):
-			t.tick_tree(delta)
+	# Подгружаем бесконечные чанки мира вокруг игрока
+	infinite_world.update_around(player.global_position, wave)
+
+	# Пропсы мира (деревья, бочки, алтари)
+	for pr in props_layer.get_children():
+		if is_instance_valid(pr) and pr.has_method("tick_prop"):
+			pr.tick_prop(delta)
 	for tur in turrets_layer.get_children():
 		if is_instance_valid(tur):
 			tur.tick_turret(delta, player, self)
@@ -583,31 +642,28 @@ func _physics_process(delta: float) -> void:
 		_finish_wave()
 		return
 
-	# Спавн врагов
+	# Спавн врагов по кругу вокруг камеры (бесконечный мир!)
 	var dcfg: Dictionary = GameData.DANGER_LEVELS[clampi(selected_danger, 0, 5)]
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		var spawn_mult: float = float(dcfg.get("spawn_mult", 1.0))
-		var base_iv: float = maxf(0.32, 1.38 - float(wave) * 0.065)
-		_spawn_timer = maxf(0.24, base_iv / spawn_mult)
+		var base_iv: float = maxf(0.30, 1.32 - float(wave) * 0.062)
+		_spawn_timer = maxf(0.22, base_iv / spawn_mult)
 		var batch: int = 1 + int(wave / 4)
 		var pool: Array[String] = GameData.get_wave_pool(wave)
-		var cap: int = 42 if bool(SaveManager.get_setting("low_fx", false)) else 64
+		var cap: int = 44 if bool(SaveManager.get_setting("low_fx", false)) else 70
 		for _i in range(batch):
 			if enemies_layer.get_child_count() < cap:
 				_spawn_enemy(pool[randi() % pool.size()])
 
-	# Враги
 	for e in enemies_layer.get_children():
 		if is_instance_valid(e):
-			e.tick_enemy(delta, player, ARENA_RECT, self)
+			e.tick_enemy(delta, player, self)
 
-	# Подбираемые предметы
 	for pk in pickups_layer.get_children():
 		if is_instance_valid(pk):
 			pk.tick_pickup(delta, player, self)
 
-	# Обновляем HUD ~15 раз в секунду для экономии батареи
 	_hud_tick_accum += delta
 	if _hud_tick_accum >= 0.065:
 		_hud_tick_accum = 0.0
@@ -615,13 +671,14 @@ func _physics_process(delta: float) -> void:
 
 func _spawn_enemy(key: String) -> void:
 	var dcfg: Dictionary = GameData.DANGER_LEVELS[clampi(selected_danger, 0, 5)]
-	var pos := _random_arena_pos(220.0)
+	var ang: float = randf() * TAU
+	var radius: float = randf_range(460.0, 680.0) if (key == "boss" or key == "elite") else randf_range(520.0, 790.0)
+	var pos: Vector2 = player.global_position + Vector2.from_angle(ang) * radius
 	var e := Enemy.new()
 	enemies_layer.add_child(e)
 	e.setup(key, pos, wave, dcfg)
 
 func _finish_wave() -> void:
-	# Собираем оставшиеся материалы + бонус Урожая (Harvesting)
 	var leftover: int = int(roundf(player.harvesting))
 	for pk in pickups_layer.get_children():
 		if is_instance_valid(pk):
@@ -640,7 +697,6 @@ func _finish_wave() -> void:
 	AudioManager.play_sfx("wave_clear")
 	_check_and_toast_achievements()
 
-	# Проверка победы на волне 20
 	if wave == GameData.MAX_WAVES and not endless_mode:
 		SaveManager.add_stat("wins", 1)
 		SaveManager.record_character_run(selected_char_id, wave, selected_danger, true)
@@ -678,9 +734,6 @@ func _check_and_toast_achievements() -> void:
 func is_playing() -> bool:
 	return screen == Screen.PLAYING
 
-func get_arena_rect() -> Rect2:
-	return ARENA_RECT
-
 func get_player() -> Node2D:
 	return player
 
@@ -688,7 +741,7 @@ func get_enemies() -> Array:
 	return enemies_layer.get_children()
 
 func get_trees() -> Array:
-	return trees_layer.get_children()
+	return get_tree().get_nodes_in_group("world_trees")
 
 func add_screen_shake(amount: float) -> void:
 	if bool(SaveManager.get_setting("screen_shake", true)):
@@ -705,29 +758,43 @@ func spawn_floating_text(pos: Vector2, text: String, color: Color = Color.WHITE,
 	ft.setup(text, color, font_size)
 
 func spawn_particles(pos: Vector2, col: Color, count: int = 8, spd: float = 160.0, size_f: float = 4.0, ring_max: float = 0.0) -> void:
-	if fx_layer.get_child_count() > 28:
+	if fx_layer.get_child_count() > 32:
 		return
 	var pb := ParticleBurst.new()
 	pb.global_position = pos
 	fx_layer.add_child(pb)
 	pb.setup(col, count, spd, size_f, ring_max)
 
+func spawn_lightning(points: Array, col: Color = Color("#7dd3fc")) -> void:
+	if fx_layer.get_child_count() > 34:
+		return
+	var la := LightningArc.new()
+	fx_layer.add_child(la)
+	la.setup(points, col)
+
 func spawn_projectile(
 	pos: Vector2, dir: Vector2, spd: float, dmg: float, is_enemy: bool,
 	col: Color, pierce: int = 0, knockback: float = 100.0, is_crit: bool = false,
 	radius: float = 6.0, lifetime: float = 1.4, burn_dmg: float = 0.0,
-	explode_radius: float = 0.0, life_steal_chance: float = 0.0
+	explode_radius: float = 0.0, life_steal_chance: float = 0.0,
+	slow_dur: float = 0.0, is_boomerang: bool = false, is_spin: bool = false, is_fire_wave: bool = false
 ) -> void:
-	if projectiles_layer.get_child_count() > 110:
+	if projectiles_layer.get_child_count() > 130:
 		return
 	var p := Projectile.new()
 	projectiles_layer.add_child(p)
-	p.setup(pos, dir, spd, dmg, is_enemy, col, pierce, knockback, is_crit, radius, lifetime, burn_dmg, explode_radius, life_steal_chance)
+	p.setup(pos, dir, spd, dmg, is_enemy, col, pierce, knockback, is_crit, radius, lifetime, burn_dmg, explode_radius, life_steal_chance, slow_dur, is_boomerang, is_spin, is_fire_wave)
+
+func trigger_world_magnet() -> void:
+	for pk in pickups_layer.get_children():
+		if is_instance_valid(pk):
+			pk.force_magnet = true
+	spawn_floating_text(player.global_position + Vector2(0, -36), Loc.tr_key("magnet_popup"), Color("#c084fc"), 21)
 
 func on_enemy_killed(enemy: Enemy) -> void:
 	_kills += 1
 	SaveManager.add_stat("total_kills", 1)
-	spawn_particles(enemy.global_position, enemy.color, 7, 170.0, 4.5)
+	spawn_particles(enemy.global_position, enemy.color, 7, 175.0, 4.5)
 
 	var pk := Pickup.new()
 	pickups_layer.add_child(pk)
@@ -740,16 +807,19 @@ func on_enemy_killed(enemy: Enemy) -> void:
 		lc.setup(enemy.global_position + Vector2(12, 0), 1, "legendary_crate")
 	else:
 		var r: float = randf()
-		if r < 0.02 + luck_f * 0.035:
+		if r < 0.018 + luck_f * 0.032:
 			var cp := Pickup.new()
 			pickups_layer.add_child(cp)
 			cp.setup(enemy.global_position + Vector2(randf_range(-12, 12), randf_range(-12, 12)), 1, "crate")
-		elif r < 0.08 + luck_f * 0.07:
+		elif r < 0.025 + luck_f * 0.036:
+			var mg := Pickup.new()
+			pickups_layer.add_child(mg)
+			mg.setup(enemy.global_position, 1, "magnet")
+		elif r < 0.085 + luck_f * 0.07:
 			var hp_pk := Pickup.new()
 			pickups_layer.add_child(hp_pk)
 			hp_pk.setup(enemy.global_position + Vector2(randf_range(-12, 12), randf_range(-12, 12)), 6, "heal")
 
-	# На волне 20 убийство всех боссов мгновенно завершает волну!
 	if enemy.is_boss and wave == GameData.MAX_WAVES and not endless_mode:
 		call_deferred("_check_boss_clear")
 
@@ -761,8 +831,9 @@ func _check_boss_clear() -> void:
 		wave_timer = 0.0
 
 func on_tree_destroyed(tree: TreeProp) -> void:
+	infinite_world.mark_prop_used(tree.prop_id)
 	SaveManager.add_stat("total_trees", 1)
-	spawn_particles(tree.global_position, Color("#4ade80"), 10, 180.0, 5.0)
+	spawn_particles(tree.global_position, Color("#4ade80"), 11, 185.0, 5.2)
 	var m := Pickup.new()
 	pickups_layer.add_child(m)
 	m.setup(tree.global_position, 4 + int(wave / 2), "material")
@@ -777,14 +848,46 @@ func on_tree_destroyed(tree: TreeProp) -> void:
 		pickups_layer.add_child(hp_pk)
 		hp_pk.setup(tree.global_position + Vector2(-12, 6), 8, "heal")
 
+func on_barrel_exploded(barrel: BarrelProp, p_wave: int) -> void:
+	infinite_world.mark_prop_used(barrel.prop_id)
+	AudioManager.play_sfx("explosion", 0.96, 0.85)
+	AudioManager.vibrate(45)
+	add_screen_shake(9.0)
+	spawn_particles(barrel.global_position, Color("#f97316"), 20, 290.0, 6.5, 138.0)
+
+	var blast_dmg: float = 45.0 + float(p_wave) * 14.0
+	for e in get_enemies():
+		if is_instance_valid(e) and not e.is_spawning and e.hp > 0.0:
+			if barrel.global_position.distance_to(e.global_position) <= 138.0 + e.body_radius:
+				var push := (e.global_position - barrel.global_position).normalized() * 260.0
+				e.take_damage(blast_dmg, true, push, 8.0)
+
+	for i in range(3):
+		var m := Pickup.new()
+		pickups_layer.add_child(m)
+		m.setup(barrel.global_position + Vector2(randf_range(-24, 24), randf_range(-24, 24)), 3 + int(p_wave / 3), "material")
+	if randf() < 0.28:
+		var mg := Pickup.new()
+		pickups_layer.add_child(mg)
+		mg.setup(barrel.global_position, 1, "magnet")
+
+func on_shrine_activated(shrine: ShrineProp) -> void:
+	infinite_world.mark_prop_used(shrine.prop_id)
+	var heal_amt: float = roundf(player.max_hp * 0.42)
+	player.heal(heal_amt)
+	AudioManager.play_sfx("shrine_heal")
+	AudioManager.vibrate(40)
+	spawn_particles(shrine.global_position, Color("#38bdf8"), 18, 220.0, 5.5, 95.0)
+	spawn_floating_text(player.global_position + Vector2(0, -34), Loc.tr_key("shrine_popup") % int(heal_amt), Color("#38bdf8"), 21)
+
 func on_crate_collected(is_legendary: bool) -> void:
 	SaveManager.add_stat("total_crates", 1)
 	_pending_crates.append(is_legendary)
 	spawn_floating_text(
-		player.global_position + Vector2(0, -34),
+		player.global_position + Vector2(0, -36),
 		Loc.tr_key("legendary_crate_popup" if is_legendary else "crate_popup"),
 		Color("#fde047") if is_legendary else Color("#fb923c"),
-		20
+		21
 	)
 
 func _on_player_died() -> void:
@@ -797,17 +900,24 @@ func _on_player_died() -> void:
 
 func _update_hud() -> void:
 	wave_label.text = (Loc.tr_key("wave_endless") % wave) if endless_mode else (Loc.tr_key("wave_hud") % [wave, GameData.MAX_WAVES])
-	timer_label.text = "%d" % ceili(maxf(0.0, wave_timer))
+	var t_int: int = ceili(maxf(0.0, wave_timer))
+	timer_label.text = "%d" % t_int
+	timer_label.add_theme_color_override("font_color", Color("#f43f5e") if t_int <= 5 else Color("#fde047"))
+
+	var b: String = GameData.get_biome_at(player.global_position)
+	var bcol: Color = Color("#86efac") if b == "meadow" else (Color("#fcd34d") if b == "canyon" else Color("#fb923c"))
+	biome_label.text = "%s · %dм" % [Loc.tr_key("biome_" + b), int(player.global_position.length() / 10.0)]
+	biome_label.add_theme_color_override("font_color", bcol)
+
 	hp_bar.max_value = player.max_hp
 	hp_bar.value = player.hp
 	hp_label.text = "%d / %d" % [ceili(player.hp), int(player.max_hp)]
 	xp_bar.max_value = player.xp_next
 	xp_bar.value = player.xp
 	lv_label.text = Loc.tr_key("lv_hud") % player.level
-	mat_label.text = "◆ %d" % player.materials
-	crate_label.text = ("▣ %d" % _pending_crates.size()) if not _pending_crates.is_empty() else ""
+	mat_label.text = "%d" % player.materials
+	crate_label.text = "%d" % _pending_crates.size()
 
-	# Полоска босса или элиты
 	var big: Node2D = null
 	for e in enemies_layer.get_children():
 		if is_instance_valid(e) and (e.is_boss or e.is_elite) and e.hp > 0.0:
@@ -828,7 +938,7 @@ func _make_header(title: String, back_cb: Callable = Callable(), right_widget: C
 	if back_cb.is_valid():
 		var b := Button.new()
 		b.text = Loc.tr_key("btn_back")
-		b.custom_minimum_size = Vector2(120, 44)
+		b.custom_minimum_size = Vector2(124, 46)
 		UITheme.style_btn(b, Color("#1e293b"), Color("#475569"), 16)
 		b.pressed.connect(func() -> void:
 			AudioManager.play_sfx("ui_click")
@@ -846,22 +956,35 @@ func _make_header(title: String, back_cb: Callable = Callable(), right_widget: C
 		row.add_child(right_widget)
 	elif back_cb.is_valid():
 		var sp := Control.new()
-		sp.custom_minimum_size = Vector2(120, 1)
+		sp.custom_minimum_size = Vector2(124, 1)
 		row.add_child(sp)
 	return row
 
 func _show_main_menu() -> void:
 	screen = Screen.MAIN_MENU
-	_show_modal_mode()
+	_show_modal_mode(true)
 	_clear_modal()
 
-	# Верхняя панель с переключателем языка
+	# Верхняя строка (версия + язык)
 	var top := HBoxContainer.new()
-	top.alignment = BoxContainer.ALIGNMENT_END
+	top.add_theme_constant_override("separation", 10)
 	modal_root.add_child(top)
+	var ver_pill := PanelContainer.new()
+	ver_pill.add_theme_stylebox_override("panel", UITheme.make_pill(Color(0.10, 0.14, 0.22, 0.85), Color("#f59e0b"), 14, 4))
+	var vl := Label.new()
+	vl.text = "v3.0 · INFINITE WORLD"
+	vl.add_theme_font_size_override("font_size", 13)
+	vl.add_theme_color_override("font_color", Color("#fde047"))
+	ver_pill.add_child(vl)
+	top.add_child(ver_pill)
+
+	var sp_top := Control.new()
+	sp_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(sp_top)
+
 	var lang_btn := Button.new()
 	lang_btn.text = "RU" if Loc.lang == "ru" else "EN"
-	lang_btn.custom_minimum_size = Vector2(72, 40)
+	lang_btn.custom_minimum_size = Vector2(76, 42)
 	UITheme.style_btn(lang_btn, Color("#1e293b"), Color("#64748b"), 16)
 	lang_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
@@ -874,7 +997,7 @@ func _show_main_menu() -> void:
 		spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		modal_root.add_child(spacer)
 		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", UITheme.make_box(Color("#131722"), Color("#f59e0b"), 16, 28, 22))
+		card.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), Color("#f59e0b"), 18, 30, 24, 4))
 		var center := CenterContainer.new()
 		center.add_child(card)
 		modal_root.add_child(center)
@@ -914,14 +1037,13 @@ func _show_main_menu() -> void:
 		modal_root.add_child(sp2)
 		return
 
-	# Центр меню (горизонтальный 2-колоночный макет под телефон)
 	var mid := HBoxContainer.new()
 	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	mid.add_theme_constant_override("separation", 36)
+	mid.add_theme_constant_override("separation", 40)
 	mid.alignment = BoxContainer.ALIGNMENT_CENTER
 	modal_root.add_child(mid)
 
-	# Левая колонка: аватар и логотип
+	# Логотип слева
 	var brand := VBoxContainer.new()
 	brand.alignment = BoxContainer.ALIGNMENT_CENTER
 	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -932,27 +1054,29 @@ func _show_main_menu() -> void:
 	brand.add_child(pv_wrap)
 	var pv := CharPreview.new()
 	var ccfg := GameData.get_character(selected_char_id)
-	pv.setup(ccfg["body_color"], String(ccfg["hat"]), false, 2.35)
+	pv.setup(ccfg["body_color"], String(ccfg["hat"]), false, 2.55)
 	pv_wrap.add_child(pv)
 
 	var title := Label.new()
 	title.text = Loc.tr_key("game_title")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 46)
+	title.add_theme_font_size_override("font_size", 52)
 	title.add_theme_color_override("font_color", Color("#fde047"))
+	title.add_theme_color_override("font_outline_color", Color("#451a03"))
+	title.add_theme_constant_override("outline_size", 8)
 	brand.add_child(title)
 
 	var sub := Label.new()
 	sub.text = Loc.tr_key("game_subtitle")
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 18)
-	sub.add_theme_color_override("font_color", Color("#94a3b8"))
+	sub.add_theme_color_override("font_color", Color("#e2e8f0"))
 	brand.add_child(sub)
 
-	# Правая колонка: кнопки
+	# Правая колонка: тактильные кнопки с иконками
 	var btns := VBoxContainer.new()
 	btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	btns.custom_minimum_size = Vector2(360, 0)
+	btns.custom_minimum_size = Vector2(390, 0)
 	btns.add_theme_constant_override("separation", 12)
 	mid.add_child(btns)
 
@@ -960,8 +1084,8 @@ func _show_main_menu() -> void:
 		var sr := SaveManager.get_saved_run()
 		var cont_btn := Button.new()
 		cont_btn.text = Loc.tr_key("btn_continue") % int(sr.get("wave", 1))
-		cont_btn.custom_minimum_size = Vector2(0, 60)
-		UITheme.style_btn(cont_btn, Color("#15803d"), Color("#4ade80"), 22)
+		cont_btn.custom_minimum_size = Vector2(0, 62)
+		UITheme.style_btn(cont_btn, Color("#15803d"), Color("#4ade80"), 22, 14, "play")
 		cont_btn.pressed.connect(func() -> void:
 			AudioManager.play_sfx("ui_click")
 			_continue_saved_run()
@@ -970,51 +1094,144 @@ func _show_main_menu() -> void:
 
 	var play_btn := Button.new()
 	play_btn.text = Loc.tr_key("btn_play")
-	play_btn.custom_minimum_size = Vector2(0, 62)
-	UITheme.style_btn(play_btn, Color("#d97706"), Color("#fde047"), 24)
+	play_btn.custom_minimum_size = Vector2(0, 64)
+	UITheme.style_btn(play_btn, Color("#d97706"), Color("#fde047"), 25, 14, "play")
 	play_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_show_char_select()
 	)
 	btns.add_child(play_btn)
 
-	var row_sub := HBoxContainer.new()
-	row_sub.add_theme_constant_override("separation", 10)
-	btns.add_child(row_sub)
+	var grid_sub := GridContainer.new()
+	grid_sub.columns = 2
+	grid_sub.add_theme_constant_override("h_separation", 10)
+	grid_sub.add_theme_constant_override("v_separation", 10)
+	btns.add_child(grid_sub)
 
-	var rec_btn := Button.new()
-	rec_btn.text = Loc.tr_key("btn_records")
-	rec_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rec_btn.custom_minimum_size = Vector2(0, 50)
-	UITheme.style_btn(rec_btn, Color("#1e293b"), Color("#475569"), 17)
-	rec_btn.pressed.connect(func() -> void:
+	var codex_b := Button.new()
+	codex_b.text = Loc.tr_key("btn_codex")
+	codex_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	codex_b.custom_minimum_size = Vector2(0, 50)
+	UITheme.style_btn(codex_b, Color("#5b21b6"), Color("#c084fc"), 17, 12, "fusion")
+	codex_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
-		_show_records()
+		_show_codex()
 	)
-	row_sub.add_child(rec_btn)
+	grid_sub.add_child(codex_b)
 
-	var ach_btn := Button.new()
-	ach_btn.text = Loc.tr_key("btn_achievements")
-	ach_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ach_btn.custom_minimum_size = Vector2(0, 50)
-	UITheme.style_btn(ach_btn, Color("#1e293b"), Color("#475569"), 17)
-	ach_btn.pressed.connect(func() -> void:
+	var ach_b := Button.new()
+	ach_b.text = Loc.tr_key("btn_achievements")
+	ach_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ach_b.custom_minimum_size = Vector2(0, 50)
+	UITheme.style_btn(ach_b, Color("#1e293b"), Color("#64748b"), 17, 12, "trophy")
+	ach_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_show_achievements()
 	)
-	row_sub.add_child(ach_btn)
+	grid_sub.add_child(ach_b)
 
-	var set_btn := Button.new()
-	set_btn.text = Loc.tr_key("btn_settings")
-	set_btn.custom_minimum_size = Vector2(0, 50)
-	UITheme.style_btn(set_btn, Color("#1e293b"), Color("#475569"), 18)
-	set_btn.pressed.connect(func() -> void:
+	var rec_b := Button.new()
+	rec_b.text = Loc.tr_key("btn_records")
+	rec_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rec_b.custom_minimum_size = Vector2(0, 50)
+	UITheme.style_btn(rec_b, Color("#1e293b"), Color("#64748b"), 17, 12, "book")
+	rec_b.pressed.connect(func() -> void:
+		AudioManager.play_sfx("ui_click")
+		_show_records()
+	)
+	grid_sub.add_child(rec_b)
+
+	var set_b := Button.new()
+	set_b.text = Loc.tr_key("btn_settings")
+	set_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	set_b.custom_minimum_size = Vector2(0, 50)
+	UITheme.style_btn(set_b, Color("#1e293b"), Color("#64748b"), 17, 12, "gear")
+	set_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_prev_screen = Screen.MAIN_MENU
 		_show_settings()
 	)
-	btns.add_child(set_btn)
+	grid_sub.add_child(set_b)
 
+# ===== КНИГА РЕЦЕПТОВ СКРЕЩИВАНИЯ (CODEX) =====
+func _show_codex() -> void:
+	screen = Screen.CODEX
+	_show_modal_mode()
+	_clear_modal()
+	modal_root.add_child(_make_header(Loc.tr_key("codex_title"), _show_main_menu))
+
+	var hint := Label.new()
+	hint.text = Loc.tr_key("codex_hint")
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 15)
+	hint.add_theme_color_override("font_color", Color("#e879f9"))
+	modal_root.add_child(hint)
+
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	modal_root.add_child(sc)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 10)
+	sc.add_child(grid)
+
+	for rec in GameData.FUSION_RECIPES:
+		var wa: Dictionary = GameData.WEAPONS[String(rec["a"])]
+		var wb: Dictionary = GameData.WEAPONS[String(rec["b"])]
+		var wr: Dictionary = GameData.WEAPONS[String(rec["result"])]
+		var p := PanelContainer.new()
+		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		p.add_theme_stylebox_override("panel", UITheme.make_box(Color("#151126"), Color("#d946ef"), 14, 12, 10, 3))
+		grid.add_child(p)
+
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 4)
+		p.add_child(vb)
+
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 8)
+		vb.add_child(row)
+
+		var pa := WeaponPreview.new()
+		pa.setup(String(rec["a"]), 1, Vector2(54, 42))
+		row.add_child(pa)
+		var plus := Label.new()
+		plus.text = "+"
+		plus.add_theme_font_size_override("font_size", 20)
+		row.add_child(plus)
+		var pb := WeaponPreview.new()
+		pb.setup(String(rec["b"]), 1, Vector2(54, 42))
+		row.add_child(pb)
+		var arr := Label.new()
+		arr.text = "→"
+		arr.add_theme_font_size_override("font_size", 22)
+		arr.add_theme_color_override("font_color", Color("#f472b6"))
+		row.add_child(arr)
+		var pr := WeaponPreview.new()
+		pr.setup(String(rec["result"]), 5, Vector2(64, 46))
+		row.add_child(pr)
+
+		var nm := Label.new()
+		nm.text = "%s + %s = %s ★" % [Loc.tr_dict(wa, "name"), Loc.tr_dict(wb, "name"), Loc.tr_dict(wr, "name")]
+		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nm.add_theme_font_size_override("font_size", 14)
+		nm.add_theme_color_override("font_color", Color("#f0abfc"))
+		vb.add_child(nm)
+
+		var dl := Label.new()
+		dl.text = Loc.tr_dict(wr, "desc")
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.add_theme_font_size_override("font_size", 13)
+		dl.add_theme_color_override("font_color", Color("#cbd5e1"))
+		vb.add_child(dl)
+
+# ===== ВЫБОР ПЕРСОНАЖА / ОПАСНОСТИ / ОРУЖИЯ =====
 func _show_char_select() -> void:
 	screen = Screen.CHAR_SELECT
 	_show_modal_mode()
@@ -1026,7 +1243,6 @@ func _show_char_select() -> void:
 	body.add_theme_constant_override("separation", 14)
 	modal_root.add_child(body)
 
-	# Сетка персонажей (слева, прокрутка)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1044,11 +1260,10 @@ func _show_char_select() -> void:
 		var unlocked: bool = SaveManager.is_char_unlocked(cid)
 		var is_sel: bool = (cid == selected_char_id)
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(124, 118)
+		btn.custom_minimum_size = Vector2(124, 122)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var b_col := Color("#fde047") if is_sel else (Color("#334155") if not unlocked else Color("#475569"))
-		var bg_col := Color("#232c42") if is_sel else Color("#121722")
-		UITheme.style_btn(btn, bg_col, b_col, 13, 12)
+		UITheme.style_btn(btn, Color("#242f48") if is_sel else Color("#121722"), b_col, 13, 12)
 		btn.pressed.connect(func() -> void:
 			AudioManager.play_sfx("ui_click")
 			if unlocked:
@@ -1067,7 +1282,7 @@ func _show_char_select() -> void:
 		btn.add_child(vb)
 
 		var cp := CharPreview.new()
-		cp.setup(c["body_color"], String(c["hat"]), not unlocked)
+		cp.setup(c["body_color"], String(c["hat"]), not unlocked, 0.96)
 		cp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		vb.add_child(cp)
 
@@ -1078,10 +1293,9 @@ func _show_char_select() -> void:
 		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(nl)
 
-	# Правая панель: описание + выбор Опасности 0–5
 	var side := PanelContainer.new()
 	side.custom_minimum_size = Vector2(360, 0)
-	side.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), Color("#334155"), 14, 14, 12))
+	side.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), Color("#334155"), 14, 16, 14, 4))
 	body.add_child(side)
 
 	var sv := VBoxContainer.new()
@@ -1089,11 +1303,17 @@ func _show_char_select() -> void:
 	side.add_child(sv)
 
 	var cur := GameData.get_character(selected_char_id)
+	var head_hb := HBoxContainer.new()
+	head_hb.add_theme_constant_override("separation", 12)
+	sv.add_child(head_hb)
+	var mini_p := CharPreview.new()
+	mini_p.setup(cur["body_color"], String(cur["hat"]), false, 1.15)
+	head_hb.add_child(mini_p)
 	var cname := Label.new()
 	cname.text = Loc.tr_dict(cur, "name")
-	cname.add_theme_font_size_override("font_size", 24)
+	cname.add_theme_font_size_override("font_size", 25)
 	cname.add_theme_color_override("font_color", Color("#fde047"))
-	sv.add_child(cname)
+	head_hb.add_child(cname)
 
 	var cdesc := Label.new()
 	cdesc.text = Loc.tr_dict(cur, "desc")
@@ -1101,15 +1321,6 @@ func _show_char_select() -> void:
 	cdesc.add_theme_font_size_override("font_size", 15)
 	cdesc.add_theme_color_override("font_color", Color("#cbd5e1"))
 	sv.add_child(cdesc)
-
-	var rec_map: Dictionary = SaveManager.data["char_records"].get(selected_char_id, {})
-	if int(rec_map.get("best_wave", 0)) > 0:
-		var rl := Label.new()
-		var md: int = int(rec_map.get("max_danger", -1))
-		rl.text = (Loc.tr_key("cleared_d") % md) if md >= 0 else ("%s: %d" % [Loc.tr_key("btn_records"), int(rec_map["best_wave"])])
-		rl.add_theme_font_size_override("font_size", 14)
-		rl.add_theme_color_override("font_color", Color("#4ade80"))
-		sv.add_child(rl)
 
 	var sp := Control.new()
 	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1146,8 +1357,8 @@ func _show_char_select() -> void:
 
 	var next_b := Button.new()
 	next_b.text = Loc.tr_key("btn_next")
-	next_b.custom_minimum_size = Vector2(0, 54)
-	UITheme.style_btn(next_b, Color("#d97706"), Color("#fde047"), 20)
+	next_b.custom_minimum_size = Vector2(0, 56)
+	UITheme.style_btn(next_b, Color("#d97706"), Color("#fde047"), 20, 12, "play")
 	next_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		selected_weapon_id = String(cur["weapons"][0])
@@ -1174,8 +1385,8 @@ func _show_weapon_select() -> void:
 		var is_sel: bool = (wid == selected_weapon_id)
 		var card := Button.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.custom_minimum_size = Vector2(0, 210)
-		UITheme.style_btn(card, Color("#232c42") if is_sel else Color("#121722"), Color("#fde047") if is_sel else Color("#475569"), 16, 14)
+		card.custom_minimum_size = Vector2(0, 230)
+		UITheme.style_btn(card, Color("#242f48") if is_sel else Color("#121722"), Color("#fde047") if is_sel else Color("#475569"), 16, 14)
 		card.pressed.connect(func() -> void:
 			AudioManager.play_sfx("ui_click")
 			selected_weapon_id = wid
@@ -1190,10 +1401,15 @@ func _show_weapon_select() -> void:
 		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(vb)
 
+		var wp := WeaponPreview.new()
+		wp.setup(wid, 1, Vector2(96, 68))
+		wp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		vb.add_child(wp)
+
 		var nl := Label.new()
 		nl.text = Loc.tr_dict(ws, "name")
 		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		nl.add_theme_font_size_override("font_size", 22)
+		nl.add_theme_font_size_override("font_size", 21)
 		nl.add_theme_color_override("font_color", Color("#fde047") if is_sel else Color.WHITE)
 		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(nl)
@@ -1204,7 +1420,7 @@ func _show_weapon_select() -> void:
 		var cl_l := Label.new()
 		cl_l.text = " · ".join(cls_names)
 		cl_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cl_l.add_theme_font_size_override("font_size", 14)
+		cl_l.add_theme_font_size_override("font_size", 13)
 		cl_l.add_theme_color_override("font_color", Color("#38bdf8"))
 		cl_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(cl_l)
@@ -1212,18 +1428,18 @@ func _show_weapon_select() -> void:
 		var stat_l := Label.new()
 		stat_l.text = Loc.tr_key("weapon_info_dmg") % [float(ws["damage"]), float(ws["cooldown"]), float(ws["range"])]
 		stat_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		stat_l.add_theme_font_size_override("font_size", 14)
-		stat_l.add_theme_color_override("font_color", Color("#cbd5e1"))
 		stat_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		stat_l.add_theme_font_size_override("font_size", 13)
+		stat_l.add_theme_color_override("font_color", Color("#cbd5e1"))
 		stat_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(stat_l)
 
 		var dl := Label.new()
 		dl.text = Loc.tr_dict(ws, "desc")
 		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		dl.add_theme_font_size_override("font_size", 14)
-		dl.add_theme_color_override("font_color", Color("#94a3b8"))
 		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.add_theme_font_size_override("font_size", 13)
+		dl.add_theme_color_override("font_color", Color("#94a3b8"))
 		dl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.add_child(dl)
 
@@ -1232,7 +1448,7 @@ func _show_weapon_select() -> void:
 	var go_btn := Button.new()
 	go_btn.text = Loc.tr_key("btn_start_run")
 	go_btn.custom_minimum_size = Vector2(360, 62)
-	UITheme.style_btn(go_btn, Color("#15803d"), Color("#4ade80"), 24)
+	UITheme.style_btn(go_btn, Color("#15803d"), Color("#4ade80"), 24, 14, "play")
 	go_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_start_new_run()
@@ -1268,17 +1484,17 @@ func _show_level_up() -> void:
 		var col: Color = GameData.TIER_COLORS[clampi(tier - 1, 0, 3)]
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 175)
+		btn.custom_minimum_size = Vector2(0, 180)
 		UITheme.style_btn(btn, Color("#121722"), col, 18, 14)
 		var sk: String = String(upg["stat"])
-		btn.text = "[%s]\n\n%s\n\n+%s" % [
+		btn.text = "[ %s ]\n\n%s\n\n+%s" % [
 			GameData.TIER_NAMES[tier - 1],
 			Loc.stat_label(sk),
 			("%d" % int(roundf(val))) if absf(val - roundf(val)) < 0.05 else ("%.1f" % val)
 		]
 		btn.pressed.connect(func() -> void:
 			AudioManager.play_sfx("buy")
-			AudioManager.vibrate(20)
+			AudioManager.vibrate(22)
 			player.apply_stat(sk, val)
 			player.pending_levelups -= 1
 			_proceed_after_wave()
@@ -1291,7 +1507,7 @@ func _show_level_up() -> void:
 	rr.text = Loc.tr_key("btn_reroll") % _lvl_reroll_cost
 	rr.custom_minimum_size = Vector2(260, 52)
 	rr.disabled = player.materials < _lvl_reroll_cost
-	UITheme.style_btn(rr, Color("#1e293b"), Color("#64748b"), 18)
+	UITheme.style_btn(rr, Color("#1e293b"), Color("#64748b"), 18, 12, "refresh")
 	rr.pressed.connect(func() -> void:
 		if player.materials >= _lvl_reroll_cost:
 			player.materials -= _lvl_reroll_cost
@@ -1301,7 +1517,7 @@ func _show_level_up() -> void:
 	)
 	ft.add_child(rr)
 
-# ===== ЯЩИКИ (CRATE OPEN / RECYCLE) =====
+# ===== ЯЩИКИ =====
 func _open_next_crate() -> void:
 	if _pending_crates.is_empty():
 		_open_shop()
@@ -1324,8 +1540,7 @@ func _open_next_crate() -> void:
 func _render_crate_modal() -> void:
 	_show_modal_mode()
 	_clear_modal()
-	var title_key := "leg_crate_title" if _current_crate_leg else "crate_title"
-	modal_root.add_child(_make_header(Loc.tr_key(title_key)))
+	modal_root.add_child(_make_header(Loc.tr_key("leg_crate_title" if _current_crate_leg else "crate_title")))
 
 	var sub := Label.new()
 	sub.text = Loc.tr_key("crate_left") % _pending_crates.size()
@@ -1340,8 +1555,8 @@ func _render_crate_modal() -> void:
 	modal_root.add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(540, 220)
-	card.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), bcol, 16, 24, 20))
+	card.custom_minimum_size = Vector2(560, 225)
+	card.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), bcol, 18, 24, 22, 4))
 	center.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -1349,8 +1564,12 @@ func _render_crate_modal() -> void:
 	vb.add_theme_constant_override("separation", 12)
 	card.add_child(vb)
 
+	var ic_c := CenterContainer.new()
+	ic_c.add_child(UITheme.make_icon_rect("crate", 52))
+	vb.add_child(ic_c)
+
 	var nm := Label.new()
-	nm.text = "%s  [Тир %s]" % [Loc.tr_dict(_current_crate_item, "name"), GameData.TIER_NAMES[t_idx]]
+	nm.text = "%s  [%s]" % [Loc.tr_dict(_current_crate_item, "name"), GameData.TIER_NAMES[t_idx]]
 	nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	nm.add_theme_font_size_override("font_size", 26)
 	nm.add_theme_color_override("font_color", bcol)
@@ -1372,7 +1591,7 @@ func _render_crate_modal() -> void:
 	var rec_b := Button.new()
 	rec_b.text = Loc.tr_key("btn_recycle") % recycle_val
 	rec_b.custom_minimum_size = Vector2(260, 58)
-	UITheme.style_btn(rec_b, Color("#78350f"), Color("#fbbf24"), 19)
+	UITheme.style_btn(rec_b, Color("#78350f"), Color("#fbbf24"), 19, 12, "gem")
 	rec_b.pressed.connect(func() -> void:
 		player.materials += recycle_val
 		AudioManager.play_sfx("sell")
@@ -1383,7 +1602,7 @@ func _render_crate_modal() -> void:
 	var take_b := Button.new()
 	take_b.text = Loc.tr_key("btn_take")
 	take_b.custom_minimum_size = Vector2(260, 58)
-	UITheme.style_btn(take_b, Color("#15803d"), Color("#4ade80"), 20)
+	UITheme.style_btn(take_b, Color("#15803d"), Color("#4ade80"), 20, 12, "play")
 	take_b.pressed.connect(func() -> void:
 		player.apply_item(_current_crate_item)
 		AudioManager.play_sfx("buy")
@@ -1391,7 +1610,7 @@ func _render_crate_modal() -> void:
 	)
 	btn_row.add_child(take_b)
 
-# ===== МАГАЗИН (LANDSCAPE BROTATO SHOP) =====
+# ===== МАГАЗИН + СКРЕЩИВАНИЕ ОРУЖИЯ =====
 func _open_shop() -> void:
 	screen = Screen.SHOP
 	_reroll_cost = 2 + wave
@@ -1407,11 +1626,11 @@ func _roll_shop_offers(keep_locked: bool) -> void:
 			if bool(o.get("locked", false)) and not bool(o.get("bought", false)):
 				next.append(o)
 
-	var wids: Array = GameData.WEAPONS.keys()
+	var wids: Array[String] = GameData.get_shop_weapon_ids()
 	var infl: float = 1.0 + float(wave - 1) * 0.08
 	while next.size() < 4:
-		if randf() < 0.56:
-			var wid: String = String(wids[randi() % wids.size()])
+		if randf() < 0.60:
+			var wid: String = wids[randi() % wids.size()]
 			var tier: int = GameData.roll_tier(wave, player.luck)
 			var ws := GameData.get_weapon_stats(wid, tier)
 			ws["price"] = int(roundf(float(ws["price"]) * infl))
@@ -1423,33 +1642,56 @@ func _roll_shop_offers(keep_locked: bool) -> void:
 	_shop_offers = next
 
 func _render_shop() -> void:
+	screen = Screen.SHOP
 	_show_modal_mode()
 	_clear_modal()
 
-	# Верхняя панель магазина
+	# Верхняя панель
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 12)
+	top.add_theme_constant_override("separation", 10)
 	modal_root.add_child(top)
 
 	var title := Label.new()
 	title.text = Loc.tr_key("shop_title") % wave
-	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color("#fde047"))
 	top.add_child(title)
 
-	var mats := Label.new()
-	mats.text = "◆ %d" % player.materials
-	mats.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	mats.add_theme_font_size_override("font_size", 24)
-	mats.add_theme_color_override("font_color", Color("#4ade80"))
-	top.add_child(mats)
+	var mat_pill := PanelContainer.new()
+	mat_pill.add_theme_stylebox_override("panel", UITheme.make_pill(Color("#12241a"), Color("#4ade80"), 14, 5))
+	var mhb := HBoxContainer.new()
+	mhb.add_theme_constant_override("separation", 5)
+	mhb.add_child(UITheme.make_icon_rect("gem", 20))
+	var ml := Label.new()
+	ml.text = "%d" % player.materials
+	ml.add_theme_font_size_override("font_size", 21)
+	ml.add_theme_color_override("font_color", Color("#4ade80"))
+	mhb.add_child(ml)
+	mat_pill.add_child(mhb)
+	top.add_child(mat_pill)
+
+	var sp_t := Control.new()
+	sp_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(sp_t)
+
+	# Светящаяся кнопка СКРЕСТИТЬ, если есть доступные пары!
+	var fusions := GameData.find_available_fusions(player.weapons_data)
+	if not fusions.is_empty():
+		var fb := Button.new()
+		fb.text = Loc.tr_key("btn_fuse_ready") % fusions.size()
+		fb.custom_minimum_size = Vector2(185, 48)
+		UITheme.style_btn(fb, Color("#9333ea"), Color("#f0abfc"), 16, 12, "fusion")
+		fb.pressed.connect(func() -> void:
+			AudioManager.play_sfx("ui_click")
+			_show_fuse_modal()
+		)
+		top.add_child(fb)
 
 	var rr_btn := Button.new()
 	rr_btn.text = Loc.tr_key("btn_reroll") % _reroll_cost
-	rr_btn.custom_minimum_size = Vector2(180, 48)
+	rr_btn.custom_minimum_size = Vector2(165, 48)
 	rr_btn.disabled = player.materials < _reroll_cost
-	UITheme.style_btn(rr_btn, Color("#1e293b"), Color("#64748b"), 17)
+	UITheme.style_btn(rr_btn, Color("#1e293b"), Color("#64748b"), 16, 12, "refresh")
 	rr_btn.pressed.connect(func() -> void:
 		if player.materials >= _reroll_cost:
 			player.materials -= _reroll_cost
@@ -1463,15 +1705,15 @@ func _render_shop() -> void:
 
 	var go_btn := Button.new()
 	go_btn.text = Loc.tr_key("btn_next_wave") % (wave + 1)
-	go_btn.custom_minimum_size = Vector2(170, 48)
-	UITheme.style_btn(go_btn, Color("#d97706"), Color("#fde047"), 19)
+	go_btn.custom_minimum_size = Vector2(165, 48)
+	UITheme.style_btn(go_btn, Color("#d97706"), Color("#fde047"), 18, 12, "play")
 	go_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_start_wave(wave + 1)
 	)
 	top.add_child(go_btn)
 
-	# Центр: 4 товара (сетка 2x2) + справа панель статов/классов
+	# Центр: 4 товара 2x2 + справа панель статов/классов/рецептов
 	var mid := HBoxContainer.new()
 	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mid.add_theme_constant_override("separation", 12)
@@ -1490,48 +1732,59 @@ func _render_shop() -> void:
 
 	mid.add_child(_build_stats_panel())
 
-	# Нижняя полоса: 6 слотов оружия + предметы
+	# Нижние 6 слотов оружия с живыми иконками WeaponPreview!
 	var bot := HBoxContainer.new()
 	bot.add_theme_constant_override("separation", 8)
 	modal_root.add_child(bot)
 
-	var w_lbl := Label.new()
-	w_lbl.text = "%s:" % (Loc.tr_key("weapons_label") % player.weapons_data.size())
-	w_lbl.add_theme_font_size_override("font_size", 15)
-	w_lbl.add_theme_color_override("font_color", Color("#cbd5e1"))
-	bot.add_child(w_lbl)
-
 	for si in range(Player.MAX_WEAPONS):
 		var sb := Button.new()
 		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sb.custom_minimum_size = Vector2(0, 56)
+		sb.custom_minimum_size = Vector2(0, 74)
 		if si < player.weapons_data.size():
 			var wd: Dictionary = player.weapons_data[si]
-			var ws: Dictionary = GameData.WEAPONS[wd["id"]]
+			var wid: String = String(wd["id"])
+			var ws: Dictionary = GameData.WEAPONS[wid]
 			var tier: int = int(wd["tier"])
-			var tcol: Color = GameData.TIER_COLORS[clampi(tier - 1, 0, 3)]
+			var tcol: Color = GameData.TIER_COLORS[clampi(tier - 1, 0, 4)]
 			var can_m: bool = player.find_merge_partner(si) != -1
-			sb.text = "%s %s%s" % [Loc.tr_dict(ws, "name"), GameData.TIER_NAMES[tier - 1], " ⇄" if can_m else ""]
-			UITheme.style_btn(sb, Color("#151c2c"), Color("#fde047") if can_m else tcol, 13, 10)
+			var is_fuse_part := false
+			for f in fusions:
+				if int(f["a_idx"]) == si or int(f["b_idx"]) == si:
+					is_fuse_part = true
+					break
+			var border_c: Color = Color("#f0abfc") if is_fuse_part else (Color("#fde047") if can_m else tcol)
+			UITheme.style_btn(sb, Color("#18132c") if tier >= 5 else Color("#151c2c"), border_c, 12, 12)
 			var idx_cap: int = si
 			sb.pressed.connect(func() -> void:
 				AudioManager.play_sfx("ui_click")
 				_inspect_slot = idx_cap
 				_render_shop()
 			)
+			var vb := VBoxContainer.new()
+			vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+			vb.alignment = BoxContainer.ALIGNMENT_CENTER
+			vb.add_theme_constant_override("separation", 1)
+			vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sb.add_child(vb)
+			var wp := WeaponPreview.new()
+			wp.setup(wid, tier, Vector2(60, 38))
+			wp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			vb.add_child(wp)
+			var sl := Label.new()
+			var mark := " ✦" if is_fuse_part else (" ⇄" if can_m else "")
+			sl.text = "%s %s%s" % [Loc.tr_dict(ws, "name"), GameData.TIER_NAMES[clampi(tier - 1, 0, 4)], mark]
+			sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			sl.add_theme_font_size_override("font_size", 11)
+			sl.add_theme_color_override("font_color", border_c)
+			sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_child(sl)
 		else:
 			sb.text = "—"
 			sb.disabled = true
-			UITheme.style_btn(sb, Color("#0f131d"), Color("#1e293b"), 14, 10)
+			UITheme.style_btn(sb, Color("#0f131d"), Color("#1e293b"), 14, 12)
 		bot.add_child(sb)
 
-	var it_chip := Label.new()
-	it_chip.text = Loc.tr_key("items_label") % player.items_data.size()
-	it_chip.add_theme_font_size_override("font_size", 15)
-	it_chip.add_theme_color_override("font_color", Color("#94a3b8"))
-	bot.add_child(it_chip)
-
-	# Окно осмотра/продажи/объединения выбранного слота оружия
 	if _inspect_slot >= 0 and _inspect_slot < player.weapons_data.size():
 		_add_weapon_inspect_bar()
 
@@ -1539,34 +1792,54 @@ func _build_shop_card(index: int) -> PanelContainer:
 	var offer: Dictionary = _shop_offers[index]
 	var d: Dictionary = offer["data"]
 	var is_w: bool = String(offer["kind"]) == "weapon"
-	var t_idx: int = clampi(int(d.get("tier", 1)) - 1, 0, 3)
+	var t_idx: int = clampi(int(d.get("tier", 1)) - 1, 0, 4)
 	var bcol: Color = GameData.TIER_COLORS[t_idx]
+	var fuse_res: String = ""
+	if is_w and not bool(offer["bought"]):
+		fuse_res = GameData.shop_weapon_has_fusion_partner(String(d["id"]), player.weapons_data)
 	if bool(offer.get("locked", false)):
 		bcol = Color("#f59e0b")
+	elif fuse_res != "":
+		bcol = Color("#f0abfc")
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	card.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), bcol, 12, 12, 10))
+	card.add_theme_stylebox_override("panel", UITheme.make_box(Color("#131826"), bcol, 14, 12, 10, 3))
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 4)
+	vb.add_theme_constant_override("separation", 5)
 	card.add_child(vb)
 
 	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
 	vb.add_child(head)
+
+	if is_w:
+		var wp := WeaponPreview.new()
+		wp.setup(String(d["id"]), int(d["tier"]), Vector2(64, 48))
+		head.add_child(wp)
+	else:
+		head.add_child(UITheme.make_icon_rect("crate", 40))
+
+	var hv := VBoxContainer.new()
+	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(hv)
+
 	var tag := Label.new()
-	tag.text = "%s · %s" % [Loc.tr_key("tag_weapon" if is_w else "tag_item"), GameData.TIER_NAMES[t_idx]]
-	tag.add_theme_font_size_override("font_size", 12)
-	tag.add_theme_color_override("font_color", bcol)
-	tag.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(tag)
+	var tag_str: String = "%s · %s" % [Loc.tr_key("tag_weapon" if is_w else "tag_item"), GameData.TIER_NAMES[t_idx]]
+	if fuse_res != "":
+		tag_str += "  " + Loc.tr_key("fuse_hint")
+	tag.text = tag_str
+	tag.add_theme_font_size_override("font_size", 11)
+	tag.add_theme_color_override("font_color", Color("#f0abfc") if fuse_res != "" else bcol)
+	hv.add_child(tag)
 
 	var nm := Label.new()
 	nm.text = Loc.tr_dict(d, "name")
 	nm.add_theme_font_size_override("font_size", 17)
 	nm.add_theme_color_override("font_color", Color.WHITE if not bool(offer["bought"]) else Color("#64748b"))
-	vb.add_child(nm)
+	hv.add_child(nm)
 
 	if is_w:
 		var cls_arr: PackedStringArray = []
@@ -1574,9 +1847,9 @@ func _build_shop_card(index: int) -> PanelContainer:
 			cls_arr.append(Loc.tr_dict(GameData.WEAPON_CLASSES[cl], "name"))
 		var cl_l := Label.new()
 		cl_l.text = " · ".join(cls_arr)
-		cl_l.add_theme_font_size_override("font_size", 12)
+		cl_l.add_theme_font_size_override("font_size", 11)
 		cl_l.add_theme_color_override("font_color", Color("#38bdf8"))
-		vb.add_child(cl_l)
+		hv.add_child(cl_l)
 
 	var desc := Label.new()
 	if is_w:
@@ -1585,7 +1858,7 @@ func _build_shop_card(index: int) -> PanelContainer:
 		desc.text = UITheme.format_stats_dict(d.get("stats", {}))
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	desc.add_theme_font_size_override("font_size", 13)
+	desc.add_theme_font_size_override("font_size", 12)
 	desc.add_theme_color_override("font_color", Color("#cbd5e1"))
 	vb.add_child(desc)
 
@@ -1596,7 +1869,7 @@ func _build_shop_card(index: int) -> PanelContainer:
 	var price: int = int(d["price"])
 	var buy_b := Button.new()
 	buy_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	buy_b.custom_minimum_size = Vector2(0, 42)
+	buy_b.custom_minimum_size = Vector2(0, 44)
 	if bool(offer["bought"]):
 		buy_b.text = Loc.tr_key("btn_bought")
 		buy_b.disabled = true
@@ -1611,17 +1884,17 @@ func _build_shop_card(index: int) -> PanelContainer:
 			buy_b.text = Loc.tr_key("btn_no_slot")
 			buy_b.disabled = true
 		else:
-			buy_b.text = ("◆ %d " % price) + (Loc.tr_key("auto_merge_hint") if will_merge else "")
+			buy_b.text = ("%d " % price) + (Loc.tr_key("auto_merge_hint") if will_merge else "")
 			buy_b.disabled = player.materials < price
-	UITheme.style_btn(buy_b, Color("#15803d"), Color("#4ade80"), 15)
+	UITheme.style_btn(buy_b, Color("#15803d"), Color("#4ade80"), 15, 10, "gem")
 	buy_b.pressed.connect(func() -> void: _buy_shop_offer(index))
 	br.add_child(buy_b)
 
 	if not bool(offer["bought"]):
 		var lk := Button.new()
 		lk.text = Loc.tr_key("btn_locked" if bool(offer["locked"]) else "btn_lock")
-		lk.custom_minimum_size = Vector2(104, 42)
-		UITheme.style_btn(lk, Color("#b45309") if bool(offer["locked"]) else Color("#1e293b"), Color("#fbbf24") if bool(offer["locked"]) else Color("#475569"), 13)
+		lk.custom_minimum_size = Vector2(106, 44)
+		UITheme.style_btn(lk, Color("#b45309") if bool(offer["locked"]) else Color("#1e293b"), Color("#fbbf24") if bool(offer["locked"]) else Color("#475569"), 13, 10, "lock")
 		lk.pressed.connect(func() -> void:
 			AudioManager.play_sfx("ui_click")
 			_shop_offers[index]["locked"] = not bool(_shop_offers[index]["locked"])
@@ -1657,8 +1930,8 @@ func _buy_shop_offer(idx: int) -> void:
 
 func _build_stats_panel() -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(315, 0)
-	panel.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), Color("#334155"), 12, 10, 8))
+	panel.custom_minimum_size = Vector2(310, 0)
+	panel.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), Color("#334155"), 14, 10, 8, 3))
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 6)
 	panel.add_child(vb)
@@ -1666,12 +1939,12 @@ func _build_stats_panel() -> PanelContainer:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 4)
 	vb.add_child(tabs)
-	for tk in [["primary", "tab_primary"], ["secondary", "tab_secondary"], ["classes", "tab_synergies"]]:
+	for tk in [["primary", "tab_primary"], ["classes", "tab_classes"], ["fusions", "tab_fusions"]]:
 		var tb := Button.new()
 		tb.text = Loc.tr_key(tk[1])
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.custom_minimum_size = Vector2(0, 34)
-		UITheme.style_btn(tb, Color("#2563eb") if _shop_tab == tk[0] else Color("#1e293b"), Color("#60a5fa") if _shop_tab == tk[0] else Color("#475569"), 13, 8)
+		tb.custom_minimum_size = Vector2(0, 36)
+		UITheme.style_btn(tb, Color("#7c3aed") if (tk[0] == "fusions" and _shop_tab == tk[0]) else (Color("#2563eb") if _shop_tab == tk[0] else Color("#1e293b")), Color("#a78bfa") if _shop_tab == tk[0] else Color("#475569"), 12, 8)
 		var tk_cap: String = tk[0]
 		tb.pressed.connect(func() -> void:
 			_shop_tab = tk_cap
@@ -1690,13 +1963,10 @@ func _build_stats_panel() -> PanelContainer:
 	sc.add_child(list)
 
 	if _shop_tab == "primary":
-		var keys: Array[String] = ["max_hp", "hp_regen", "life_steal", "damage_pct", "melee_dmg", "ranged_dmg", "elemental_dmg", "attack_speed_pct", "crit_chance", "range_stat", "armor", "dodge", "speed", "luck", "harvesting"]
+		var keys: Array[String] = ["max_hp", "hp_regen", "life_steal", "damage_pct", "melee_dmg", "ranged_dmg", "elemental_dmg", "attack_speed_pct", "crit_chance", "range_stat", "armor", "dodge", "speed", "luck", "harvesting", "engineering", "explosion_size_pct", "pickup_range"]
 		for k in keys:
 			list.add_child(_stat_row(Loc.stat_label(k), player.get_stat_value(k), k.ends_with("_pct") or k == "life_steal" or k == "crit_chance" or k == "dodge"))
-	elif _shop_tab == "secondary":
-		for k in ["engineering", "explosion_size_pct", "pickup_range", "xp_gain_pct"]:
-			list.add_child(_stat_row(Loc.stat_label(k), player.get_stat_value(k), k.ends_with("_pct")))
-	else:
+	elif _shop_tab == "classes":
 		var counts := GameData.compute_class_counts(player.weapons_data)
 		var any := false
 		for cl in counts.keys():
@@ -1721,8 +1991,97 @@ func _build_stats_panel() -> PanelContainer:
 			empty_l.text = Loc.tr_key("no_synergies")
 			empty_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			list.add_child(empty_l)
+	else:
+		# Компактная шпаргалка рецептов скрещивания прямо в магазине
+		for rec in GameData.FUSION_RECIPES:
+			var wa: Dictionary = GameData.WEAPONS[String(rec["a"])]
+			var wb: Dictionary = GameData.WEAPONS[String(rec["b"])]
+			var wr: Dictionary = GameData.WEAPONS[String(rec["result"])]
+			var has_a := player.weapons_data.any(func(w: Dictionary) -> bool: return String(w["id"]) == String(rec["a"]))
+			var has_b := player.weapons_data.any(func(w: Dictionary) -> bool: return String(w["id"]) == String(rec["b"]))
+			var l := Label.new()
+			l.text = "%s + %s → %s" % [Loc.tr_dict(wa, "name"), Loc.tr_dict(wb, "name"), Loc.tr_dict(wr, "name")]
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.add_theme_font_size_override("font_size", 12)
+			l.add_theme_color_override("font_color", Color("#f0abfc") if (has_a and has_b) else (Color("#fde047") if (has_a or has_b) else Color("#94a3b8")))
+			list.add_child(l)
 
 	return panel
+
+func _show_fuse_modal() -> void:
+	screen = Screen.FUSE_MODAL
+	_show_modal_mode()
+	_clear_modal()
+	modal_root.add_child(_make_header(Loc.tr_key("codex_title"), _render_shop))
+
+	var fusions := GameData.find_available_fusions(player.weapons_data)
+	var vb := VBoxContainer.new()
+	vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 12)
+	modal_root.add_child(vb)
+
+	for f in fusions:
+		var wa: Dictionary = GameData.WEAPONS[String(f["a_id"])]
+		var wb: Dictionary = GameData.WEAPONS[String(f["b_id"])]
+		var wr: Dictionary = GameData.WEAPONS[String(f["result"])]
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", UITheme.make_box(Color("#1d1033"), Color("#e879f9"), 16, 18, 14, 4))
+		vb.add_child(card)
+		var hb := HBoxContainer.new()
+		hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb.add_theme_constant_override("separation", 12)
+		card.add_child(hb)
+
+		var pa := WeaponPreview.new()
+		pa.setup(String(f["a_id"]), 1, Vector2(64, 48))
+		hb.add_child(pa)
+		var plus := Label.new()
+		plus.text = "+"
+		plus.add_theme_font_size_override("font_size", 24)
+		hb.add_child(plus)
+		var pb := WeaponPreview.new()
+		pb.setup(String(f["b_id"]), 1, Vector2(64, 48))
+		hb.add_child(pb)
+		var arr := Label.new()
+		arr.text = "→"
+		arr.add_theme_font_size_override("font_size", 24)
+		arr.add_theme_color_override("font_color", Color("#f0abfc"))
+		hb.add_child(arr)
+		var pr := WeaponPreview.new()
+		pr.setup(String(f["result"]), 5, Vector2(74, 54))
+		hb.add_child(pr)
+
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(info)
+		var nm := Label.new()
+		nm.text = "%s ★  (%s + %s)" % [Loc.tr_dict(wr, "name"), Loc.tr_dict(wa, "name"), Loc.tr_dict(wb, "name")]
+		nm.add_theme_font_size_override("font_size", 18)
+		nm.add_theme_color_override("font_color", Color("#f0abfc"))
+		info.add_child(nm)
+		var dl := Label.new()
+		dl.text = Loc.tr_dict(wr, "desc")
+		dl.add_theme_font_size_override("font_size", 14)
+		dl.add_theme_color_override("font_color", Color("#e2e8f0"))
+		info.add_child(dl)
+
+		var go_f := Button.new()
+		go_f.text = Loc.tr_key("btn_fuse_now") % Loc.tr_dict(wr, "name")
+		go_f.custom_minimum_size = Vector2(210, 50)
+		UITheme.style_btn(go_f, Color("#9333ea"), Color("#f0abfc"), 15, 12, "fusion")
+		var ia: int = int(f["a_idx"])
+		var ib: int = int(f["b_idx"])
+		var rid: String = String(f["result"])
+		go_f.pressed.connect(func() -> void:
+			if player.fuse_weapons(ia, ib, rid):
+				_run_fusions += 1
+				_show_toast("✦ %s!" % Loc.tr_dict(wr, "name"))
+				_check_and_toast_achievements()
+				_save_current_run("shop")
+			_render_shop()
+		)
+		hb.add_child(go_f)
 
 func _stat_row(label: String, val: float, is_pct: bool) -> HBoxContainer:
 	var r := HBoxContainer.new()
@@ -1741,7 +2100,7 @@ func _stat_row(label: String, val: float, is_pct: bool) -> HBoxContainer:
 	return r
 
 func _add_weapon_inspect_bar() -> void:
-	var wd := player.weapons_data[_inspect_slot]
+	var wd: Dictionary = player.weapons_data[_inspect_slot]
 	var wid: String = String(wd["id"])
 	var tier: int = int(wd["tier"])
 	var ws := GameData.get_weapon_stats(wid, tier)
@@ -1749,7 +2108,7 @@ func _add_weapon_inspect_bar() -> void:
 	var partner: int = player.find_merge_partner(_inspect_slot)
 
 	var bar := PanelContainer.new()
-	bar.add_theme_stylebox_override("panel", UITheme.make_box(Color("#1a2235"), GameData.TIER_COLORS[clampi(tier - 1, 0, 3)], 12, 12, 8))
+	bar.add_theme_stylebox_override("panel", UITheme.make_box(Color("#1a2235"), GameData.TIER_COLORS[clampi(tier - 1, 0, 4)], 12, 12, 8))
 	modal_root.add_child(bar)
 
 	var row := HBoxContainer.new()
@@ -1758,17 +2117,17 @@ func _add_weapon_inspect_bar() -> void:
 
 	var info := Label.new()
 	info.text = "%s %s  ·  %s" % [
-		Loc.tr_dict(ws, "name"), GameData.TIER_NAMES[tier - 1],
+		Loc.tr_dict(ws, "name"), GameData.TIER_NAMES[clampi(tier - 1, 0, 4)],
 		Loc.tr_key("weapon_info_dmg") % [float(ws["damage"]), float(ws["cooldown"]), float(ws["range"])]
 	]
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info.add_theme_font_size_override("font_size", 15)
+	info.add_theme_font_size_override("font_size", 14)
 	row.add_child(info)
 
 	if partner != -1:
 		var m_btn := Button.new()
 		m_btn.text = Loc.tr_key("btn_combine") % GameData.TIER_NAMES[tier]
-		m_btn.custom_minimum_size = Vector2(210, 42)
+		m_btn.custom_minimum_size = Vector2(205, 42)
 		UITheme.style_btn(m_btn, Color("#15803d"), Color("#fde047"), 14)
 		var slot_cap: int = _inspect_slot
 		m_btn.pressed.connect(func() -> void:
@@ -1782,8 +2141,8 @@ func _add_weapon_inspect_bar() -> void:
 	if player.weapons_data.size() > 1:
 		var s_btn := Button.new()
 		s_btn.text = Loc.tr_key("btn_sell") % sell_val
-		s_btn.custom_minimum_size = Vector2(180, 42)
-		UITheme.style_btn(s_btn, Color("#991b1b"), Color("#f87171"), 14)
+		s_btn.custom_minimum_size = Vector2(170, 42)
+		UITheme.style_btn(s_btn, Color("#991b1b"), Color("#f87171"), 14, 10, "gem")
 		var slot_cap2: int = _inspect_slot
 		s_btn.pressed.connect(func() -> void:
 			player.sell_weapon(slot_cap2, wave)
@@ -1813,7 +2172,6 @@ func _open_pause() -> void:
 	var center := CenterContainer.new()
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	modal_root.add_child(center)
-
 	var vb := VBoxContainer.new()
 	vb.custom_minimum_size = Vector2(360, 0)
 	vb.add_theme_constant_override("separation", 12)
@@ -1822,7 +2180,7 @@ func _open_pause() -> void:
 	var res_b := Button.new()
 	res_b.text = Loc.tr_key("btn_resume")
 	res_b.custom_minimum_size = Vector2(0, 56)
-	UITheme.style_btn(res_b, Color("#15803d"), Color("#4ade80"), 20)
+	UITheme.style_btn(res_b, Color("#15803d"), Color("#4ade80"), 20, 12, "play")
 	res_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_resume_playing()
@@ -1832,7 +2190,7 @@ func _open_pause() -> void:
 	var set_b := Button.new()
 	set_b.text = Loc.tr_key("btn_settings")
 	set_b.custom_minimum_size = Vector2(0, 52)
-	UITheme.style_btn(set_b, Color("#1e293b"), Color("#475569"), 18)
+	UITheme.style_btn(set_b, Color("#1e293b"), Color("#475569"), 18, 12, "gear")
 	set_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_prev_screen = Screen.PAUSED
@@ -1854,7 +2212,7 @@ func _open_pause() -> void:
 	var rest_b := Button.new()
 	rest_b.text = Loc.tr_key("btn_restart")
 	rest_b.custom_minimum_size = Vector2(0, 50)
-	UITheme.style_btn(rest_b, Color("#991b1b"), Color("#f87171"), 18)
+	UITheme.style_btn(rest_b, Color("#991b1b"), Color("#f87171"), 18, 12, "refresh")
 	rest_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_start_new_run()
@@ -1880,44 +2238,32 @@ func _show_settings() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("h_separation", 14)
 	grid.add_theme_constant_override("v_separation", 10)
 	sc.add_child(grid)
 
-	# Язык
 	_add_setting_toggle(grid, Loc.tr_key("set_language"), "Русский" if Loc.lang == "ru" else "English", func() -> void:
 		SaveManager.set_setting("language", "en" if Loc.lang == "ru" else "ru")
 	)
-
-	# Джойстик
 	var jm: String = String(SaveManager.get_setting("joystick_mode", "floating"))
 	_add_setting_toggle(grid, Loc.tr_key("set_joystick"), Loc.tr_key("joy_floating" if jm == "floating" else "joy_fixed"), func() -> void:
 		SaveManager.set_setting("joystick_mode", "fixed" if jm == "floating" else "floating")
 		_show_settings()
 	)
-
-	# Громкость SFX
-	_add_setting_slider(grid, Loc.tr_key("set_sfx"), float(SaveManager.get_setting("sfx_volume", 0.75)), func(v: float) -> void:
+	_add_setting_slider(grid, Loc.tr_key("set_sfx"), float(SaveManager.get_setting("sfx_volume", 0.78)), func(v: float) -> void:
 		SaveManager.set_setting("sfx_volume", v)
 	)
-	# Громкость музыки
-	_add_setting_slider(grid, Loc.tr_key("set_music"), float(SaveManager.get_setting("music_volume", 0.35)), func(v: float) -> void:
+	_add_setting_slider(grid, Loc.tr_key("set_music"), float(SaveManager.get_setting("music_volume", 0.36)), func(v: float) -> void:
 		SaveManager.set_setting("music_volume", v)
 		AudioManager.update_volumes()
 	)
-
-	# Вибрация
 	_add_bool_setting(grid, "set_haptics", "haptics")
-	# Ручной прицел
 	_add_bool_setting(grid, "set_manual_aim", "manual_aim")
-	# Экономия батареи
+	_add_bool_setting(grid, "set_minimap", "minimap")
 	_add_bool_setting(grid, "set_low_fx", "low_fx")
-	# Цифры урона
 	_add_bool_setting(grid, "set_dmg_nums", "damage_numbers")
-	# Тряска экрана
 	_add_bool_setting(grid, "set_shake", "screen_shake")
 
-	# Лимит FPS
 	var fps: int = int(SaveManager.get_setting("fps_limit", 60))
 	var fps_txt := "30" if fps == 30 else ("60" if fps == 60 else Loc.tr_key("set_fps_max"))
 	_add_setting_toggle(grid, Loc.tr_key("set_fps"), fps_txt, func() -> void:
@@ -1926,7 +2272,6 @@ func _show_settings() -> void:
 		_show_settings()
 	)
 
-	# Кнопка сброса сохранений
 	var foot := CenterContainer.new()
 	modal_root.add_child(foot)
 	if _confirm_reset:
@@ -1984,12 +2329,12 @@ func _add_setting_toggle(parent: Control, title: String, btn_text: String, cb: C
 	var lbl := Label.new()
 	lbl.text = title
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl.add_theme_font_size_override("font_size", 16)
+	lbl.add_theme_font_size_override("font_size", 15)
 	hb.add_child(lbl)
 	var b := Button.new()
 	b.text = btn_text
-	b.custom_minimum_size = Vector2(132, 42)
-	UITheme.style_btn(b, Color("#1e293b"), Color("#60a5fa"), 15)
+	b.custom_minimum_size = Vector2(130, 42)
+	UITheme.style_btn(b, Color("#1e293b"), Color("#60a5fa"), 14)
 	b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		cb.call()
@@ -2026,7 +2371,7 @@ func _show_records() -> void:
 
 	var st: Dictionary = SaveManager.data["stats"]
 	var box := PanelContainer.new()
-	box.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), Color("#334155"), 14, 18, 14))
+	box.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), Color("#334155"), 14, 18, 14, 3))
 	modal_root.add_child(box)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 6)
@@ -2037,12 +2382,12 @@ func _show_records() -> void:
 		Loc.tr_key("rec_best") % [int(st["best_wave"]), maxi(0, int(st["max_danger_cleared"]))],
 		Loc.tr_key("rec_kills") % [int(st["total_kills"]), int(st["total_trees"])],
 		Loc.tr_key("rec_mats") % [int(st["total_materials"]), int(st["total_crates"])],
-		Loc.tr_key("rec_misc") % [int(st["total_dodges"]), int(st["total_merges"])],
+		Loc.tr_key("rec_misc") % [int(st["total_dodges"]), int(st["total_merges"]), int(st.get("total_fusions", 0))],
 	]:
 		var l := Label.new()
 		l.text = line
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.add_theme_font_size_override("font_size", 18)
+		l.add_theme_font_size_override("font_size", 17)
 		vb.add_child(l)
 
 	var sc := ScrollContainer.new()
@@ -2096,17 +2441,22 @@ func _show_achievements() -> void:
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		p.add_theme_stylebox_override("panel", UITheme.make_box(Color("#121722"), Color("#4ade80") if ok else Color("#334155"), 12, 12, 10))
 		grid.add_child(p)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		p.add_child(hb)
+		hb.add_child(UITheme.make_icon_rect("trophy" if ok else "lock", 30))
 		var vb := VBoxContainer.new()
-		p.add_child(vb)
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(vb)
 		var nl := Label.new()
-		nl.text = ("🏆 " if ok else "○ ") + Loc.tr_dict(a, "name")
-		nl.add_theme_font_size_override("font_size", 17)
+		nl.text = Loc.tr_dict(a, "name")
+		nl.add_theme_font_size_override("font_size", 16)
 		nl.add_theme_color_override("font_color", Color("#4ade80") if ok else Color.WHITE)
 		vb.add_child(nl)
 		var dl := Label.new()
 		dl.text = "%s (%d/%d)" % [Loc.tr_dict(a, "desc"), cur, goal]
 		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		dl.add_theme_font_size_override("font_size", 14)
+		dl.add_theme_font_size_override("font_size", 13)
 		dl.add_theme_color_override("font_color", Color("#94a3b8"))
 		vb.add_child(dl)
 
@@ -2120,15 +2470,15 @@ func _show_end_screen(victory: bool) -> void:
 	modal_root.add_child(center)
 
 	var vb := VBoxContainer.new()
-	vb.custom_minimum_size = Vector2(520, 0)
+	vb.custom_minimum_size = Vector2(540, 0)
 	vb.add_theme_constant_override("separation", 14)
 	center.add_child(vb)
 
 	var ccfg := GameData.get_character(selected_char_id)
 	var sum := Label.new()
-	sum.text = Loc.tr_key("run_summary") % [Loc.tr_dict(ccfg, "name"), selected_danger, wave, player.level, _kills, _run_mats_collected]
+	sum.text = Loc.tr_key("run_summary") % [Loc.tr_dict(ccfg, "name"), selected_danger, wave, player.level, _kills, _run_mats_collected, _run_fusions, _max_dist_m]
 	sum.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sum.add_theme_font_size_override("font_size", 21)
+	sum.add_theme_font_size_override("font_size", 20)
 	vb.add_child(sum)
 
 	if not _last_unlocks.is_empty():
@@ -2164,7 +2514,7 @@ func _show_end_screen(victory: bool) -> void:
 	ag_b.text = Loc.tr_key("btn_play_again")
 	ag_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ag_b.custom_minimum_size = Vector2(0, 56)
-	UITheme.style_btn(ag_b, Color("#d97706"), Color("#fde047"), 19)
+	UITheme.style_btn(ag_b, Color("#d97706"), Color("#fde047"), 19, 12, "play")
 	ag_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_click")
 		_start_new_run()

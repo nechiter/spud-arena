@@ -12,18 +12,19 @@ func _ready() -> void:
 
 func _default_data() -> Dictionary:
 	return {
-		"version": 2,
+		"version": 3,
 		"settings": {
 			"language": "ru",
-			"sfx_volume": 0.75,
-			"music_volume": 0.35,
+			"sfx_volume": 0.78,
+			"music_volume": 0.36,
 			"haptics": true,
-			"joystick_mode": "floating", # "floating" | "fixed"
+			"joystick_mode": "floating",
 			"manual_aim": false,
 			"low_fx": false,
-			"fps_limit": 60, # 30 | 60 | 0
+			"fps_limit": 60,
 			"damage_numbers": true,
 			"screen_shake": true,
+			"minimap": true,
 		},
 		"stats": {
 			"runs": 0,
@@ -34,13 +35,14 @@ func _default_data() -> Dictionary:
 			"total_crates": 0,
 			"total_dodges": 0,
 			"total_merges": 0,
+			"total_fusions": 0,
 			"best_wave": 0,
 			"max_danger_cleared": -1,
 		},
-		"char_records": {}, # char_id -> {"best_wave": int, "max_danger": int}
+		"char_records": {},
 		"unlocked_chars": ["well_rounded", "brawler", "crazy", "ranger", "lucky", "mage"],
-		"achievements": {}, # ach_id -> true
-		"saved_run": null, # Dictionary or null
+		"achievements": {},
+		"saved_run": null,
 	}
 
 func load_save() -> void:
@@ -144,10 +146,12 @@ func check_achievements() -> Array[String]:
 		{"id": "collector_500", "ok": int(st["total_materials"]) >= 500, "char": "engineer"},
 		{"id": "dodger_15", "ok": int(st["total_dodges"]) >= 15, "char": "speedy"},
 		{"id": "merger_5", "ok": int(st["total_merges"]) >= 5},
+		{"id": "fusion_1", "ok": int(st["total_fusions"]) >= 1},
+		{"id": "fusion_5", "ok": int(st["total_fusions"]) >= 5},
 	]
 
 	for r in rules:
-		var aid: String = r["id"]
+		var aid: String = String(r["id"])
 		if r["ok"] and not unlocked_map.has(aid):
 			unlocked_map[aid] = true
 			newly_unlocked.append(aid)

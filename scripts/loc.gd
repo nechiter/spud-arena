@@ -1,21 +1,20 @@
 extends Node
-## Локализация Русский / English с мгновенным переключением в реальном времени.
+## Локализация Русский / English (Spud Arena 3.0).
 
 signal language_changed(new_lang: String)
 
 var lang: String = "ru"
 
 const TEXTS: Dictionary = {
-	# Main menu & navigation
 	"game_title": {"ru": "SPUD ARENA", "en": "SPUD ARENA"},
-	"game_subtitle": {"ru": "Выживай · Собирай · Прокачивайся", "en": "Survive · Loot · Upgrade"},
+	"game_subtitle": {"ru": "Бесконечный мир · Скрещивание пушек · 34 оружия", "en": "Infinite World · Weapon Fusion · 34 Weapons"},
 	"btn_play": {"ru": "ИГРАТЬ", "en": "PLAY"},
 	"btn_continue": {"ru": "ПРОДОЛЖИТЬ (Волна %d)", "en": "CONTINUE (Wave %d)"},
 	"btn_achievements": {"ru": "Достижения", "en": "Achievements"},
 	"btn_records": {"ru": "Рекорды", "en": "Records"},
+	"btn_codex": {"ru": "Рецепты", "en": "Fusions"},
 	"btn_settings": {"ru": "Настройки", "en": "Settings"},
-	"btn_back": {"ru": "← Назад", "en": "← Back"},
-	"btn_close": {"ru": "Закрыть", "en": "Close"},
+	"btn_back": {"ru": "Назад", "en": "Back"},
 	"btn_cancel": {"ru": "Отмена", "en": "Cancel"},
 	"btn_exit": {"ru": "Выход", "en": "Exit"},
 	"confirm_exit_title": {"ru": "Выйти из игры?", "en": "Exit Game?"},
@@ -23,12 +22,15 @@ const TEXTS: Dictionary = {
 	"btn_start_run": {"ru": "В БОЙ →", "en": "START RUN →"},
 	"btn_next": {"ru": "ДАЛЕЕ →", "en": "NEXT →"},
 
-	# Character & danger select
 	"select_character": {"ru": "ВЫБЕРИ ПЕРСОНАЖА", "en": "SELECT CHARACTER"},
 	"select_weapon": {"ru": "СТАРТОВОЕ ОРУЖИЕ", "en": "STARTING WEAPON"},
 	"danger_label": {"ru": "Опасность %d", "en": "Danger %d"},
-	"locked": {"ru": "Закрыт", "en": "Locked"},
 	"cleared_d": {"ru": "Пройден D%d", "en": "Cleared D%d"},
+
+	# Biomes
+	"biome_meadow": {"ru": "Зелёные луга", "en": "Green Meadows"},
+	"biome_canyon": {"ru": "Янтарный каньон", "en": "Amber Canyon"},
+	"biome_ash": {"ru": "Пепельные земли", "en": "Ash Wasteland"},
 
 	# HUD
 	"wave_hud": {"ru": "ВОЛНА %d/%d", "en": "WAVE %d/%d"},
@@ -39,41 +41,47 @@ const TEXTS: Dictionary = {
 	"dodge_popup": {"ru": "Уклон!", "en": "Dodge!"},
 	"crate_popup": {"ru": "ЯЩИК!", "en": "CRATE!"},
 	"legendary_crate_popup": {"ru": "ЛЕГ. ЯЩИК!", "en": "LEG. CRATE!"},
-	"wave_clear": {"ru": "ВОЛНА ПРОЙДЕНА!", "en": "WAVE CLEARED!"},
-	"manual_aim_on": {"ru": "Ручной прицел", "en": "Manual Aim"},
+	"magnet_popup": {"ru": "МАГНИТ!", "en": "MAGNET!"},
+	"shrine_popup": {"ru": "АЛТАРЬ +%d", "en": "SHRINE +%d"},
+	"slow_tag": {"ru": "ЗАМЕДЛ.", "en": "SLOW"},
+	"fusion_popup": {"ru": "СКРЕЩИВАНИЕ!", "en": "FUSED!"},
 
-	# Level up
+	# Level up & Crates
 	"level_up_title": {"ru": "ПОВЫШЕНИЕ УРОВНЯ!", "en": "LEVEL UP!"},
 	"level_up_left": {"ru": "Осталось выборов: %d", "en": "Choices left: %d"},
-	"btn_reroll": {"ru": "Обновить (◆ %d)", "en": "Reroll (◆ %d)"},
-
-	# Crates
+	"btn_reroll": {"ru": "Обновить (%d)", "en": "Reroll (%d)"},
 	"crate_title": {"ru": "ЯЩИК С НАГРАДОЙ", "en": "LOOT CRATE"},
 	"leg_crate_title": {"ru": "ЛЕГЕНДАРНЫЙ ЯЩИК", "en": "LEGENDARY CRATE"},
 	"crate_left": {"ru": "Осталось ящиков: %d", "en": "Crates left: %d"},
 	"btn_take": {"ru": "ЗАБРАТЬ", "en": "TAKE"},
-	"btn_recycle": {"ru": "ПЕРЕРАБОТАТЬ (+◆ %d)", "en": "RECYCLE (+◆ %d)"},
+	"btn_recycle": {"ru": "ПЕРЕРАБОТАТЬ (+%d)", "en": "RECYCLE (+%d)"},
 
-	# Shop
+	# Shop & Fusion
 	"shop_title": {"ru": "МАГАЗИН · ВОЛНА %d", "en": "SHOP · WAVE %d"},
-	"tab_primary": {"ru": "Основные", "en": "Primary"},
-	"tab_secondary": {"ru": "Прочие", "en": "Secondary"},
-	"tab_synergies": {"ru": "Классы", "en": "Classes"},
-	"btn_lock": {"ru": "Закрепить", "en": "Lock"},
-	"btn_locked": {"ru": "Закреп.", "en": "Locked"},
+	"tab_primary": {"ru": "Статы", "en": "Stats"},
+	"tab_classes": {"ru": "Классы", "en": "Classes"},
+	"tab_fusions": {"ru": "Скрещ.", "en": "Fusions"},
+	"btn_lock": {"ru": "Закреп.", "en": "Lock"},
+	"btn_locked": {"ru": "Закреп. ✓", "en": "Locked ✓"},
 	"btn_bought": {"ru": "Куплено", "en": "Bought"},
 	"btn_no_slot": {"ru": "Нет мест", "en": "Full"},
 	"btn_next_wave": {"ru": "ВОЛНА %d →", "en": "WAVE %d →"},
-	"weapons_label": {"ru": "Оружие (%d/6)", "en": "Weapons (%d/6)"},
+	"weapons_label": {"ru": "Оружие %d/6", "en": "Weapons %d/6"},
 	"items_label": {"ru": "Предметы: %d", "en": "Items: %d"},
-	"btn_combine": {"ru": "ОБЪЕДИНИТЬ → Тир %s", "en": "COMBINE → Tier %s"},
-	"btn_sell": {"ru": "ПРОДАТЬ (+◆ %d)", "en": "SELL (+◆ %d)"},
-	"weapon_info_dmg": {"ru": "Урон: %.1f | КД: %.2fс | Дальность: %.0f", "en": "Dmg: %.1f | CD: %.2fs | Range: %.0f"},
-	"weapon_info_dps": {"ru": "DPS: %.1f | Крит: x%.2f (+%d%%)", "en": "DPS: %.1f | Crit: x%.2f (+%d%%)"},
+	"btn_combine": {"ru": "УЛУЧШИТЬ → Тир %s", "en": "MERGE → Tier %s"},
+	"btn_fuse_now": {"ru": "СКРЕСТИТЬ → %s", "en": "FUSE → %s"},
+	"btn_fuse_ready": {"ru": "СКРЕСТИТЬ (%d)", "en": "FUSE READY (%d)"},
+	"btn_sell": {"ru": "ПРОДАТЬ (+%d)", "en": "SELL (+%d)"},
+	"weapon_info_dmg": {"ru": "Урон %.0f · КД %.2fс · Дальн. %.0f", "en": "Dmg %.0f · CD %.2fs · Rng %.0f"},
 	"no_synergies": {"ru": "Соберите 2+ оружия одного класса для бонуса.", "en": "Equip 2+ weapons of the same class for a bonus."},
 	"tag_weapon": {"ru": "ОРУЖИЕ", "en": "WEAPON"},
 	"tag_item": {"ru": "ПРЕДМЕТ", "en": "ITEM"},
-	"auto_merge_hint": {"ru": "⇄ СЛИЯНИЕ", "en": "⇄ MERGE"},
+	"tag_fused": {"ru": "ГИБРИД", "en": "FUSED"},
+	"auto_merge_hint": {"ru": "⇄ АП", "en": "⇄ UP"},
+	"fuse_hint": {"ru": "✦ РЕЦЕПТ", "en": "✦ FUSE"},
+	"codex_title": {"ru": "РЕЦЕПТЫ СКРЕЩИВАНИЯ (10)", "en": "FUSION RECIPES (10)"},
+	"codex_hint": {"ru": "Соберите обе пушки в инвентаре и нажмите «Скрестить» в магазине!", "en": "Equip both weapons and tap Fuse in the Shop to forge a hybrid!"},
+	"tier_star": {"ru": "ГИБРИД", "en": "HYBRID"},
 
 	# Pause & End
 	"pause_title": {"ru": "ПАУЗА", "en": "PAUSED"},
@@ -86,25 +94,26 @@ const TEXTS: Dictionary = {
 	"btn_play_again": {"ru": "Сыграть снова", "en": "Play Again"},
 	"btn_main_menu": {"ru": "Главное меню", "en": "Main Menu"},
 	"run_summary": {
-		"ru": "Персонаж: %s  |  Опасность %d\nВолна: %d  |  Уровень: %d\nУбито врагов: %d  |  Материалы: %d",
-		"en": "Character: %s  |  Danger %d\nWave: %d  |  Level: %d\nEnemies killed: %d  |  Materials: %d"
+		"ru": "Персонаж: %s  |  Опасность %d\nВолна: %d  |  Уровень: %d\nУбито врагов: %d  |  Материалы: %d\nСкрещиваний: %d  |  Дистанция: %dм",
+		"en": "Character: %s  |  Danger %d\nWave: %d  |  Level: %d\nEnemies killed: %d  |  Materials: %d\nFusions: %d  |  Distance: %dm"
 	},
 	"unlocked_banner": {"ru": "Открыто: %s", "en": "Unlocked: %s"},
 
 	# Settings
 	"settings_title": {"ru": "НАСТРОЙКИ", "en": "SETTINGS"},
 	"set_language": {"ru": "Язык / Language", "en": "Language / Язык"},
-	"set_sfx": {"ru": "Громкость эффектов", "en": "SFX Volume"},
-	"set_music": {"ru": "Громкость музыки", "en": "Music Volume"},
+	"set_sfx": {"ru": "Эффекты (SFX)", "en": "SFX Volume"},
+	"set_music": {"ru": "Музыка", "en": "Music Volume"},
 	"set_haptics": {"ru": "Вибрация (Haptics)", "en": "Vibration (Haptics)"},
-	"set_joystick": {"ru": "Тип джойстика", "en": "Joystick Mode"},
+	"set_joystick": {"ru": "Джойстик", "en": "Joystick Mode"},
 	"joy_floating": {"ru": "Плавающий", "en": "Floating"},
 	"joy_fixed": {"ru": "Фиксированный", "en": "Fixed"},
 	"set_manual_aim": {"ru": "Ручной прицел (правый стик)", "en": "Manual Aim (Right Stick)"},
-	"set_low_fx": {"ru": "Экономия батареи (меньше эффектов)", "en": "Battery Saver (Low FX)"},
+	"set_low_fx": {"ru": "Экономия батареи (Low FX)", "en": "Battery Saver (Low FX)"},
 	"set_fps": {"ru": "Лимит FPS", "en": "FPS Limit"},
 	"set_dmg_nums": {"ru": "Цифры урона", "en": "Damage Numbers"},
 	"set_shake": {"ru": "Тряска экрана", "en": "Screen Shake"},
+	"set_minimap": {"ru": "Мини-карта (радар)", "en": "Minimap Radar"},
 	"set_on": {"ru": "ВКЛ", "en": "ON"},
 	"set_off": {"ru": "ВЫКЛ", "en": "OFF"},
 	"set_fps_max": {"ru": "Макс.", "en": "Max"},
@@ -114,13 +123,12 @@ const TEXTS: Dictionary = {
 
 	# Records & Achievements
 	"records_title": {"ru": "РЕКОРДЫ И СТАТИСТИКА", "en": "RECORDS & STATS"},
-	"rec_runs": {"ru": "Всего забегов: %d  |  Побед: %d", "en": "Total runs: %d  |  Wins: %d"},
-	"rec_kills": {"ru": "Убито врагов: %d  |  Срублено деревьев: %d", "en": "Kills: %d  |  Trees cut: %d"},
-	"rec_mats": {"ru": "Собрано материалов: %d  |  Ящиков: %d", "en": "Materials: %d  |  Crates: %d"},
-	"rec_best": {"ru": "Лучшая волна: %d  |  Макс. опасность: D%d", "en": "Best wave: %d  |  Max danger: D%d"},
-	"rec_misc": {"ru": "Уклонений: %d  |  Слияний оружия: %d", "en": "Dodges: %d  |  Merges: %d"},
+	"rec_runs": {"ru": "Забегов: %d  |  Побед: %d", "en": "Runs: %d  |  Wins: %d"},
+	"rec_kills": {"ru": "Убито: %d  |  Деревьев: %d", "en": "Kills: %d  |  Trees: %d"},
+	"rec_mats": {"ru": "Материалы: %d  |  Ящиков: %d", "en": "Materials: %d  |  Crates: %d"},
+	"rec_best": {"ru": "Лучшая волна: %d  |  Макс. опасн.: D%d", "en": "Best wave: %d  |  Max danger: D%d"},
+	"rec_misc": {"ru": "Уклонений: %d  |  Слияний: %d  |  Скрещиваний: %d", "en": "Dodges: %d  |  Merges: %d  |  Fusions: %d"},
 	"ach_title": {"ru": "ДОСТИЖЕНИЯ (%d/%d)", "en": "ACHIEVEMENTS (%d/%d)"},
-	"ach_done": {"ru": "✓ ВЫПОЛНЕНО", "en": "✓ UNLOCKED"},
 
 	# Stat names
 	"stat_max_hp": {"ru": "Макс. ОЗ", "en": "Max HP"},
@@ -140,7 +148,7 @@ const TEXTS: Dictionary = {
 	"stat_harvesting": {"ru": "Урожай", "en": "Harvesting"},
 	"stat_pickup_range": {"ru": "Радиус сбора", "en": "Pickup Range"},
 	"stat_engineering": {"ru": "Инженерия", "en": "Engineering"},
-	"stat_explosion_size_pct": {"ru": "Радиус взрыва %", "en": "Explosion %"},
+	"stat_explosion_size_pct": {"ru": "Взрыв %", "en": "Explosion %"},
 	"stat_xp_gain_pct": {"ru": "Опыт %", "en": "XP Gain %"},
 }
 

@@ -12,10 +12,8 @@ var char_id: String = "well_rounded"
 var body_color: Color = Color("#e2b879")
 var hat_type: String = "bandana"
 
-# Базовые характеристики (без синергий классов оружия)
 var _base: Dictionary = {}
 
-# Эффективные характеристики (с учётом бонусов классов оружия)
 var max_hp: float = 24.0
 var hp: float = 24.0
 var hp_regen: float = 0.0
@@ -37,7 +35,6 @@ var engineering: float = 0.0
 var explosion_size_pct: float = 0.0
 var xp_gain_pct: float = 0.0
 
-# Прогресс забега
 var level: int = 1
 var xp: float = 0.0
 var xp_next: float = 16.0
@@ -63,25 +60,12 @@ func _ready() -> void:
 
 func _default_base() -> Dictionary:
 	return {
-		"max_hp": 22.0,
-		"hp_regen": 0.0,
-		"life_steal": 0.0,
-		"melee_dmg": 0.0,
-		"ranged_dmg": 0.0,
-		"elemental_dmg": 0.0,
-		"damage_pct": 0.0,
-		"attack_speed_pct": 0.0,
-		"crit_chance": 5.0,
-		"range_stat": 0.0,
-		"armor": 0.0,
-		"dodge": 0.0,
-		"speed": 245.0,
-		"luck": 0.0,
-		"harvesting": 0.0,
-		"pickup_range": 125.0,
-		"engineering": 0.0,
-		"explosion_size_pct": 0.0,
-		"xp_gain_pct": 0.0,
+		"max_hp": 22.0, "hp_regen": 0.0, "life_steal": 0.0,
+		"melee_dmg": 0.0, "ranged_dmg": 0.0, "elemental_dmg": 0.0,
+		"damage_pct": 0.0, "attack_speed_pct": 0.0, "crit_chance": 5.0,
+		"range_stat": 0.0, "armor": 0.0, "dodge": 0.0, "speed": 250.0,
+		"luck": 0.0, "harvesting": 0.0, "pickup_range": 130.0,
+		"engineering": 0.0, "explosion_size_pct": 0.0, "xp_gain_pct": 0.0,
 	}
 
 func init_new_run(p_char_id: String, start_weapon_id: String) -> void:
@@ -98,7 +82,7 @@ func init_new_run(p_char_id: String, start_weapon_id: String) -> void:
 	level = 1
 	xp = 0.0
 	xp_next = 16.0
-	materials = 10
+	materials = 12
 	pending_levelups = 0
 	_invuln_timer = 0.0
 	_regen_accum = 0.0
@@ -122,14 +106,14 @@ func recompute_stats() -> void:
 	elemental_dmg = float(_base["elemental_dmg"]) + float(syn.get("elemental_dmg", 0.0))
 	damage_pct = float(_base["damage_pct"]) + float(syn.get("damage_pct", 0.0))
 	attack_speed_pct = float(_base["attack_speed_pct"]) + float(syn.get("attack_speed_pct", 0.0))
-	crit_chance = clampf(float(_base["crit_chance"]) + float(syn.get("crit_chance", 0.0)), 0.0, 90.0)
+	crit_chance = clampf(float(_base["crit_chance"]) + float(syn.get("crit_chance", 0.0)), 0.0, 92.0)
 	range_stat = float(_base["range_stat"]) + float(syn.get("range_stat", 0.0))
 	armor = float(_base["armor"]) + float(syn.get("armor", 0.0))
 	dodge = clampf(float(_base["dodge"]) + float(syn.get("dodge", 0.0)), 0.0, 65.0)
-	speed = clampf(float(_base["speed"]) + float(syn.get("speed", 0.0)), 115.0, 520.0)
+	speed = clampf(float(_base["speed"]) + float(syn.get("speed", 0.0)), 120.0, 520.0)
 	luck = float(_base["luck"]) + float(syn.get("luck", 0.0))
 	harvesting = maxf(0.0, float(_base["harvesting"]) + float(syn.get("harvesting", 0.0)))
-	pickup_range = clampf(float(_base["pickup_range"]) + float(syn.get("pickup_range", 0.0)), 70.0, 400.0)
+	pickup_range = clampf(float(_base["pickup_range"]) + float(syn.get("pickup_range", 0.0)), 75.0, 420.0)
 	engineering = maxf(0.0, float(_base["engineering"]) + float(syn.get("engineering", 0.0)))
 	explosion_size_pct = maxf(-40.0, float(_base["explosion_size_pct"]) + float(syn.get("explosion_size_pct", 0.0)))
 	xp_gain_pct = maxf(-50.0, float(_base["xp_gain_pct"]) + float(syn.get("xp_gain_pct", 0.0)))
@@ -145,7 +129,7 @@ func rebuild_weapons() -> void:
 	weapon_nodes.clear()
 
 	var count: int = weapons_data.size()
-	var orbit_r: float = 44.0
+	var orbit_r: float = 46.0
 	for i in range(count):
 		var angle: float = (TAU * float(i) / maxf(1.0, float(count))) - PI * 0.5
 		var offset := Vector2(cos(angle), sin(angle)) * orbit_r
@@ -155,8 +139,7 @@ func rebuild_weapons() -> void:
 		weapon_nodes.append(wn)
 
 func add_or_merge_weapon(weapon_id: String, tier: int) -> Dictionary:
-	# Возвращает {"ok": bool, "merged": bool}
-	if tier < 4:
+	if tier < 4 and not GameData.is_fused_weapon(weapon_id):
 		for i in range(weapons_data.size()):
 			if String(weapons_data[i]["id"]) == weapon_id and int(weapons_data[i]["tier"]) == tier:
 				weapons_data[i]["tier"] = tier + 1
@@ -164,7 +147,7 @@ func add_or_merge_weapon(weapon_id: String, tier: int) -> Dictionary:
 				recompute_stats()
 				rebuild_weapons()
 				AudioManager.play_sfx("merge")
-				AudioManager.vibrate(25)
+				AudioManager.vibrate(28)
 				emit_signal("stats_changed")
 				return {"ok": true, "merged": true}
 
@@ -177,8 +160,7 @@ func add_or_merge_weapon(weapon_id: String, tier: int) -> Dictionary:
 	return {"ok": false, "merged": false}
 
 func can_buy_weapon(weapon_id: String, tier: int) -> Dictionary:
-	# {"can": bool, "will_merge": bool}
-	if tier < 4:
+	if tier < 4 and not GameData.is_fused_weapon(weapon_id):
 		for w in weapons_data:
 			if String(w["id"]) == weapon_id and int(w["tier"]) == tier:
 				return {"can": true, "will_merge": true}
@@ -191,7 +173,7 @@ func find_merge_partner(slot_idx: int) -> int:
 		return -1
 	var wid: String = String(weapons_data[slot_idx]["id"])
 	var tier: int = int(weapons_data[slot_idx]["tier"])
-	if tier >= 4:
+	if tier >= 4 or GameData.is_fused_weapon(wid):
 		return -1
 	for i in range(weapons_data.size()):
 		if i != slot_idx and String(weapons_data[i]["id"]) == wid and int(weapons_data[i]["tier"]) == tier:
@@ -212,14 +194,29 @@ func merge_slots(slot_a: int, slot_b: int) -> bool:
 	recompute_stats()
 	rebuild_weapons()
 	AudioManager.play_sfx("merge")
-	AudioManager.vibrate(25)
+	AudioManager.vibrate(28)
+	emit_signal("stats_changed")
+	return true
+
+func fuse_weapons(slot_a: int, slot_b: int, result_id: String) -> bool:
+	if slot_a == slot_b or slot_a < 0 or slot_b < 0 or not GameData.WEAPONS.has(result_id):
+		return false
+	var keep := mini(slot_a, slot_b)
+	var drop := maxi(slot_a, slot_b)
+	weapons_data[keep] = {"id": result_id, "tier": 5}
+	weapons_data.remove_at(drop)
+	SaveManager.add_stat("total_fusions", 1)
+	recompute_stats()
+	rebuild_weapons()
+	AudioManager.play_sfx("fusion")
+	AudioManager.vibrate(65)
 	emit_signal("stats_changed")
 	return true
 
 func sell_weapon(slot_idx: int, wave: int) -> int:
 	if slot_idx < 0 or slot_idx >= weapons_data.size() or weapons_data.size() <= 1:
 		return 0
-	var w := weapons_data[slot_idx]
+	var w: Dictionary = weapons_data[slot_idx]
 	var gain: int = GameData.get_weapon_sell_price(String(w["id"]), int(w["tier"]), wave)
 	weapons_data.remove_at(slot_idx)
 	materials += gain
@@ -266,7 +263,7 @@ func heal(amount: float) -> void:
 	if gained > 0:
 		var main: Node = get_tree().current_scene
 		if main and main.has_method("spawn_floating_text"):
-			main.spawn_floating_text(global_position + Vector2(0, -26), "+%d" % gained, Color("#4ade80"), 17)
+			main.spawn_floating_text(global_position + Vector2(0, -28), "+%d" % gained, Color("#4ade80"), 17)
 	emit_signal("stats_changed")
 
 func take_damage(raw_damage: float) -> void:
@@ -277,11 +274,11 @@ func take_damage(raw_damage: float) -> void:
 	if randf() * 100.0 < dodge:
 		_invuln_timer = 0.25
 		SaveManager.add_stat("total_dodges", 1)
+		AudioManager.play_sfx("dodge")
 		if main and main.has_method("spawn_floating_text"):
-			main.spawn_floating_text(global_position + Vector2(0, -26), Loc.tr_key("dodge_popup"), Color("#38bdf8"), 16)
+			main.spawn_floating_text(global_position + Vector2(0, -28), Loc.tr_key("dodge_popup"), Color("#38bdf8"), 16)
 		return
 
-	# Формула брони как в Brotato (отрицательная броня усиливает урон)
 	var dmg: float = raw_damage
 	if armor >= 0.0:
 		dmg = raw_damage * (1.0 - (armor / (armor + 15.0)))
@@ -295,15 +292,15 @@ func take_damage(raw_damage: float) -> void:
 	AudioManager.vibrate(55)
 	if main:
 		if main.has_method("spawn_floating_text"):
-			main.spawn_floating_text(global_position + Vector2(0, -24), "-%d" % int(dmg), Color("#f43f5e"), 20)
+			main.spawn_floating_text(global_position + Vector2(0, -26), "-%d" % int(dmg), Color("#f43f5e"), 20)
 		if main.has_method("add_screen_shake"):
-			main.add_screen_shake(8.0)
+			main.add_screen_shake(8.5)
 
 	emit_signal("stats_changed")
 	if hp <= 0.0:
 		emit_signal("died")
 
-func tick_player(delta: float, move_input: Vector2, aim_input: Vector2, arena_rect: Rect2, main: Node) -> void:
+func tick_player(delta: float, move_input: Vector2, aim_input: Vector2, main: Node) -> void:
 	if _invuln_timer > 0.0:
 		_invuln_timer -= delta
 
@@ -316,12 +313,10 @@ func tick_player(delta: float, move_input: Vector2, aim_input: Vector2, arena_re
 			emit_signal("stats_changed")
 
 	velocity = move_input * speed
-	global_position += velocity * delta
-	global_position.x = clampf(global_position.x, arena_rect.position.x + body_radius, arena_rect.end.x - body_radius)
-	global_position.y = clampf(global_position.y, arena_rect.position.y + body_radius, arena_rect.end.y - body_radius)
+	global_position += velocity * delta # БЕСКОНЕЧНАЯ КАРТА — без ограничений!
 
 	if velocity.length() > 10.0:
-		_walk_phase += delta * 14.0
+		_walk_phase += delta * 15.0
 		if absf(velocity.x) > 5.0:
 			_facing = signf(velocity.x)
 	else:
@@ -359,13 +354,9 @@ func get_stat_value(key: String) -> float:
 
 func to_dict() -> Dictionary:
 	return {
-		"char_id": char_id,
-		"base": _base.duplicate(true),
-		"level": level,
-		"xp": xp,
-		"xp_next": xp_next,
-		"materials": materials,
-		"pending_levelups": pending_levelups,
+		"char_id": char_id, "base": _base.duplicate(true),
+		"level": level, "xp": xp, "xp_next": xp_next,
+		"materials": materials, "pending_levelups": pending_levelups,
 		"weapons_data": weapons_data.duplicate(true),
 		"items_data": items_data.duplicate(true),
 	}
@@ -384,37 +375,41 @@ func from_dict(snap: Dictionary) -> void:
 	xp_next = float(snap.get("xp_next", 16.0))
 	materials = int(snap.get("materials", 0))
 	pending_levelups = int(snap.get("pending_levelups", 0))
-
 	weapons_data.clear()
 	for w in snap.get("weapons_data", []):
 		weapons_data.append({"id": String(w["id"]), "tier": int(w["tier"])})
 	if weapons_data.is_empty():
 		weapons_data.append({"id": "pistol", "tier": 1})
-
 	items_data.clear()
 	for it in snap.get("items_data", []):
 		items_data.append(it)
-
 	recompute_stats()
 	hp = max_hp
 	rebuild_weapons()
 	emit_signal("stats_changed")
 
-static func draw_potato_avatar(canvas: CanvasItem, center: Vector2, scale_f: float, col: Color, hat: String, facing: float = 1.0, squash: float = 0.0) -> void:
+static func draw_potato_avatar(canvas: CanvasItem, center: Vector2, scale_f: float, col: Color, hat: String, facing: float = 1.0, squash: float = 0.0, walk_bob: float = 0.0) -> void:
 	canvas.draw_set_transform(center + Vector2(0, -absf(squash) * 0.6 * scale_f), squash * 0.03, Vector2(scale_f * (1.0 + squash * 0.02), scale_f * (1.0 - squash * 0.02)))
-	# Тело картошки
-	canvas.draw_circle(Vector2(0, -4), 17.0, col)
-	canvas.draw_circle(Vector2(0, 4), 18.0, col)
-	canvas.draw_arc(Vector2(0, 0), 19.0, 0.0, TAU, 24, Color("#2c1d11"), 2.6)
+	# Анимированные ботинки
+	var f1: float = sin(walk_bob) * 5.0
+	var f2: float = sin(walk_bob + PI) * 5.0
+	canvas.draw_circle(Vector2(-8, 17 + f1), 5.5, Color("#451a03"))
+	canvas.draw_circle(Vector2(8, 17 + f2), 5.5, Color("#451a03"))
+	# Тело картошки с мягким бликом и пятнышками
+	canvas.draw_circle(Vector2(0, -4), 17.5, col)
+	canvas.draw_circle(Vector2(0, 4), 18.5, col)
+	canvas.draw_circle(Vector2(-5, -7), 9.0, col.lightened(0.20))
+	canvas.draw_circle(Vector2(9, 8), 3.0, col.darkened(0.18))
+	canvas.draw_circle(Vector2(-10, 7), 2.5, col.darkened(0.18))
+	canvas.draw_arc(Vector2(0, 0), 19.2, 0.0, TAU, 24, Color("#2c1d11"), 2.8)
 
-	# Шляпы / аксессуары персонажа
 	match hat:
 		"bandana":
-			canvas.draw_rect(Rect2(-17, -14, 34, 6), Color("#dc2626"))
+			canvas.draw_rect(Rect2(-17, -14, 34, 6.5), Color("#dc2626"))
 		"headband_blue":
-			canvas.draw_rect(Rect2(-17, -14, 34, 6), Color("#2563eb"))
+			canvas.draw_rect(Rect2(-17, -14, 34, 6.5), Color("#2563eb"))
 		"mohawk":
-			canvas.draw_colored_polygon(PackedVector2Array([Vector2(-6, -18), Vector2(-2, -32), Vector2(4, -22), Vector2(8, -30), Vector2(10, -16)]), Color("#ef4444"))
+			canvas.draw_colored_polygon(PackedVector2Array([Vector2(-6, -18), Vector2(-2, -33), Vector2(4, -22), Vector2(8, -31), Vector2(10, -16)]), Color("#ef4444"))
 		"cap":
 			canvas.draw_arc(Vector2(0, -11), 17.0, PI, TAU, 16, Color("#15803d"), 8.0)
 			canvas.draw_rect(Rect2(2 * facing - (12 if facing < 0 else 0), -13, 18, 4), Color("#14532d"))
@@ -438,24 +433,22 @@ static func draw_potato_avatar(canvas: CanvasItem, center: Vector2, scale_f: flo
 		"visor":
 			canvas.draw_rect(Rect2(-16, -9, 32, 6), Color("#0ea5e9"))
 
-	# Глаза и рот
 	var ex: float = 5.0 * facing
-	canvas.draw_circle(Vector2(ex - 4.5, -2.5), 2.8, Color("#111827"))
-	canvas.draw_circle(Vector2(ex + 5.0, -2.5), 2.8, Color("#111827"))
-	canvas.draw_arc(Vector2(ex + 0.5, 4.5), 4.8, 0.2, PI - 0.2, 10, Color("#111827"), 2.0)
+	canvas.draw_circle(Vector2(ex - 4.5, -2.5), 3.1, Color("#111827"))
+	canvas.draw_circle(Vector2(ex + 5.0, -2.5), 3.1, Color("#111827"))
+	canvas.draw_circle(Vector2(ex - 3.6, -3.6), 1.1, Color.WHITE)
+	canvas.draw_circle(Vector2(ex + 5.9, -3.6), 1.1, Color.WHITE)
+	canvas.draw_arc(Vector2(ex + 0.5, 5.0), 4.8, 0.2, PI - 0.2, 10, Color("#111827"), 2.1)
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _draw() -> void:
-	# Линия ручного прицела
 	if _last_aim.length() > 0.20:
-		var end_p := _last_aim.normalized() * 145.0
-		draw_line(Vector2.ZERO, end_p, Color(0.98, 0.45, 0.45, 0.42), 2.5)
-		draw_circle(end_p, 4.5, Color(0.98, 0.45, 0.45, 0.65))
+		var end_p := _last_aim.normalized() * 155.0
+		draw_line(Vector2.ZERO, end_p, Color(0.98, 0.45, 0.45, 0.45), 2.6)
+		draw_circle(end_p, 5.0, Color(0.98, 0.45, 0.45, 0.72))
 
-	# Тень
-	draw_circle(Vector2(0, 17), 16.0, Color(0, 0, 0, 0.35))
-
+	draw_circle(Vector2(0, 19), 18.0, Color(0, 0, 0, 0.36))
 	var squash: float = sin(_walk_phase) * 2.2
 	var flash: bool = _invuln_timer > 0.0 and int(_invuln_timer * 20.0) % 2 == 0
 	var col: Color = Color.WHITE if flash else body_color
-	draw_potato_avatar(self, Vector2.ZERO, 1.0, col, hat_type, _facing, squash)
+	draw_potato_avatar(self, Vector2.ZERO, 1.0, col, hat_type, _facing, squash, _walk_phase)

@@ -859,7 +859,7 @@ func on_barrel_exploded(barrel: BarrelProp, p_wave: int) -> void:
 	for e in get_enemies():
 		if is_instance_valid(e) and not e.is_spawning and e.hp > 0.0:
 			if barrel.global_position.distance_to(e.global_position) <= 138.0 + e.body_radius:
-				var push := (e.global_position - barrel.global_position).normalized() * 260.0
+				var push: Vector2 = (e.global_position - barrel.global_position).normalized() * 260.0
 				e.take_damage(blast_dmg, true, push, 8.0)
 
 	for i in range(3):

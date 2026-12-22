@@ -54,11 +54,23 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
-      - name: Import project & Export Android APK
+      - name: Import project & Validate GDScript
+        run: |
+          /tmp/godot/godot --headless --path . --import --quit 2>&1 | tee /tmp/import.log
+          for f in scripts/*.gd; do
+            echo "Checking $f ..."
+            /tmp/godot/godot --headless --path . --check-only --script "res://$f" 2>&1 | tee -a /tmp/check.log
+          done
+          if grep -E "Parse Error|SCRIPT ERROR|Compile Error" /tmp/import.log /tmp/check.log; then
+            echo "GDScript validation FAILED!"
+            exit 1
+          fi
+          echo "All GDScript files passed validation!"
+
+      - name: Export Android APK
         run: |
           mkdir -p build
-          /tmp/godot/godot --headless --path . --import --quit || true
-          /tmp/godot/godot --headless --path . --export-debug "Android" build/spud-arena.apk
+          /tmp/godot/godot --headless --path . --export-debug "Android" build/spud-arena.apk 2>&1 | tee /tmp/export.log
           ls -lh build/spud-arena.apk
 
       - name: Upload APK Artifact
@@ -75,6 +87,6 @@ jobs:
             gh release upload latest build/spud-arena.apk --clobber
           else
             gh release create latest build/spud-arena.apk \
-              --title "Spud Arena — Android APK" \
-              --notes "Автоматическая сборка Spud Arena (Godot 4.3) для Android. Скачайте файл **spud-arena.apk** на телефон и установите."
+              --title "Spud Arena 2.0 — Android APK" \
+              --notes "Полная мобильная версия Spud Arena 2.0 (Godot 4.3, Landscape) для Android. Скачайте **spud-arena.apk** на телефон и установите."
           fi

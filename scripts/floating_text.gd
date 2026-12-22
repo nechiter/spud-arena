@@ -3,7 +3,7 @@ extends Node2D
 
 var text: String = ""
 var color: Color = Color.WHITE
-var velocity: Vector2 = Vector2(0.0, -52.0)
+var velocity: Vector2 = Vector2(0.0, -56.0)
 var lifetime: float = 0.65
 var _age: float = 0.0
 var _font: Font = ThemeDB.fallback_font
@@ -13,12 +13,12 @@ func setup(p_text: String, p_color: Color = Color.WHITE, p_size: int = 18) -> vo
 	text = p_text
 	color = p_color
 	_font_size = p_size
-	velocity = Vector2(randf_range(-18.0, 18.0), -58.0)
+	velocity = Vector2(randf_range(-20.0, 20.0), -62.0)
 
 func _process(delta: float) -> void:
 	_age += delta
 	position += velocity * delta
-	velocity.y *= 0.94
+	velocity.y *= 0.93
 	if _age >= lifetime:
 		queue_free()
 		return

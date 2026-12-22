@@ -54,18 +54,15 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
-      - name: Import project & Validate GDScript
+      - name: Import project & Smoke-test GDScript
         run: |
           /tmp/godot/godot --headless --path . --import --quit 2>&1 | tee /tmp/import.log
-          for f in scripts/*.gd; do
-            echo "Checking $f ..."
-            /tmp/godot/godot --headless --path . --check-only --script "res://$f" 2>&1 | tee -a /tmp/check.log
-          done
-          if grep -E "Parse Error|SCRIPT ERROR|Compile Error" /tmp/import.log /tmp/check.log; then
+          /tmp/godot/godot --headless --path . --quit-after 2 2>&1 | tee /tmp/smoke.log
+          if grep -E "Parse Error|SCRIPT ERROR|Compile Error" /tmp/import.log /tmp/smoke.log; then
             echo "GDScript validation FAILED!"
             exit 1
           fi
-          echo "All GDScript files passed validation!"
+          echo "Project import and smoke test PASSED!"
 
       - name: Export Android APK
         run: |

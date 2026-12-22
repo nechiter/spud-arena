@@ -388,14 +388,14 @@ func _show_modal_mode() -> void:
 	controls.visible = false
 	hud_margin.visible = false
 	modal_backdrop.visible = true
-	DisplayServer.screen_set_keep_screen_on(false)
+	DisplayServer.screen_set_keep_on(false)
 
 func _show_playing_mode() -> void:
 	modal_backdrop.visible = false
 	hud_margin.visible = true
 	controls.visible = true
 	controls.reset_all()
-	DisplayServer.screen_set_keep_screen_on(true)
+	DisplayServer.screen_set_keep_on(true)
 	_update_mute_btn()
 	_update_hud()
 
@@ -1506,8 +1506,8 @@ func _render_shop() -> void:
 		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sb.custom_minimum_size = Vector2(0, 56)
 		if si < player.weapons_data.size():
-			var wd := player.weapons_data[si]
-			var ws := GameData.WEAPONS[wd["id"]]
+			var wd: Dictionary = player.weapons_data[si]
+			var ws: Dictionary = GameData.WEAPONS[wd["id"]]
 			var tier: int = int(wd["tier"])
 			var tcol: Color = GameData.TIER_COLORS[clampi(tier - 1, 0, 3)]
 			var can_m: bool = player.find_merge_partner(si) != -1
